@@ -29,6 +29,17 @@ export default function LoginPage() {
     const fromEnroll = params.get('email');
     if (fromEnroll) setEmail((current) => current || fromEnroll);
 
+    // From a product link before any enrollment existed (?product=): the
+    // product's name, and "No account?" goes back to that link.
+    const productId = params.get('product');
+    if (productId && /^[0-9a-f-]{36}$/i.test(productId)) {
+      fetch(`/api/public/enroll/preview?product_id=${productId}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => d?.product_name && setEnrolling({ name: d.product_name, imageUrl: d.product_image_url ?? null, backHref: `/enroll/product/${productId}` }))
+        .catch(() => undefined);
+      return;
+    }
+
     const token = params.get('enroll');
     if (!token || !/^[A-Za-z0-9_-]{6,}$/.test(token)) return;
     const returnId = sessionStorage.getItem('enrollment_return_id');
@@ -174,6 +185,14 @@ export default function LoginPage() {
       );
       sessionStorage.removeItem('enrollment_return_id');
       sessionStorage.removeItem('enrollment_return_token');
+
+      // From a product link with no enrollment yet: back to it; logged in now,
+      // it opens the enrollment in the portal ("להשלמה").
+      const productReturn = new URLSearchParams(window.location.search).get('product');
+      if (!enrollToken && productReturn && /^[0-9a-f-]{36}$/i.test(productReturn)) {
+        router.push(`/enroll/product/${productReturn}`);
+        return;
+      }
 
       if (enrollToken) {
         if (!isStaff) {

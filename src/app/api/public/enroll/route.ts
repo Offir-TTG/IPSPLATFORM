@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { getCurrentTenant } from '@/lib/tenant/detection';
-import { isUniqueViolation, newEnrollmentToken, startOrContinue, type StartOrContinue } from '@/lib/payments/openEnrollment';
+import { isUniqueViolation, newEnrollmentToken, OPEN_STATUSES, startOrContinue, type StartOrContinue } from '@/lib/payments/openEnrollment';
+import { isClaimableAccount } from '@/lib/enroll/claimableAccount';
 
 export async function POST(request: NextRequest) {
   try {
@@ -73,6 +74,59 @@ export async function POST(request: NextRequest) {
         { error: 'Product not found or inactive' },
         { status: 404 }
       );
+    }
+
+    // A visitor who isn't logged in: the enrollment is made only once they
+    // gave their details (Continue on the wizard's details step), so opening
+    // the product link and leaving leaves nothing behind.
+    let guestProfile: { first_name: string; last_name: string; email: string; phone: string; address: string } | null = null;
+    if (!userId) {
+      const p = body?.profile ?? {};
+      const clean = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 300) : '');
+      guestProfile = {
+        first_name: clean(p.first_name),
+        last_name: clean(p.last_name),
+        email: clean(p.email).toLowerCase(),
+        phone: clean(p.phone),
+        address: clean(p.address),
+      };
+      if (Object.values(guestProfile).some((v) => !v) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestProfile.email)) {
+        return NextResponse.json({ error: 'Your details are required', code: 'details_required' }, { status: 400 });
+      }
+      // An account in use logs in instead (a never-used client account goes on).
+      const { data: account } = await createAdminClient().from('users').select('id, role').eq('email', guestProfile.email).maybeSingle();
+      if (account && !(await isClaimableAccount(createAdminClient(), account))) {
+        return NextResponse.json({ error: 'An account with this email already exists. Please log in.', code: 'account_exists' }, { status: 409 });
+      }
+      // The same person coming back to the same product continues the same enrollment.
+      const { data: open } = await createAdminClient()
+        .from('enrollments')
+        .select('id, enrollment_token, token_expires_at')
+        .eq('tenant_id', tenant.id)
+        .eq('product_id', product_id)
+        .is('user_id', null)
+        .is('child_id', null)
+        .in('status', OPEN_STATUSES as unknown as string[])
+        .eq('wizard_profile_data->>email', guestProfile.email)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (open?.enrollment_token) {
+        const fresh = new Date();
+        fresh.setDate(fresh.getDate() + 7);
+        await createAdminClient()
+          .from('enrollments')
+          .update({ wizard_profile_data: guestProfile, token_expires_at: fresh.toISOString(), updated_at: new Date().toISOString() })
+          .eq('id', open.id);
+        return NextResponse.json({
+          success: true,
+          enrollment_id: open.id,
+          enrollment_token: open.enrollment_token,
+          wizard_url: `/enroll/${open.enrollment_token}`,
+          resumed: true,
+          client_in_portal: false,
+        });
+      }
     }
 
     // The one rule (lib/payments/openEnrollment): a signed-in client
@@ -150,9 +204,10 @@ export async function POST(request: NextRequest) {
       token_expires_at: tokenExpiresAt.toISOString(),
     };
 
-    // Store user profile data if available (for wizard pre-fill)
-    if (userProfile) {
-      enrollmentData.wizard_profile_data = userProfile;
+    // Store user profile data if available (for wizard pre-fill): the
+    // signed-in client's, or the details the visitor just gave.
+    if (userProfile || guestProfile) {
+      enrollmentData.wizard_profile_data = userProfile ?? guestProfile;
     }
 
     // Create enrollment using admin client

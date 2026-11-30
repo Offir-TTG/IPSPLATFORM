@@ -279,7 +279,7 @@ const METHODS: Record<string, string> = { cash: 'מזומן', bank_transfer: 'ה
 function paidWith(p: any): string | null {
   const card = typeof p.metadata?.card === 'string' ? p.metadata.card.trim() : '';
   if (card) {
-    const [brand, last4] = card.split(/s+/);
+    const [brand, last4] = card.split(/\s+/);
     const name = BRANDS[brand?.toLowerCase()] ?? (brand ? brand.charAt(0).toUpperCase() + brand.slice(1) : 'כרטיס');
     return last4 ? `${name} •••• ${last4}` : name;
   }

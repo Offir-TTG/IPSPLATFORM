@@ -4,14 +4,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { useLanguage } from '@/context/AppContext';
+import { supabase } from '@/lib/supabase/client';
+import EnrollmentWizard from '@/components/enroll/EnrollmentWizard';
 
 /**
  * A product's enrollment link: /enroll/product/<product id>.
  *
  * One link for everyone, for every product type (program, course, lecture,
- * club, book…). Each visit starts that visitor's own enrollment and goes
- * straight into the enrollment wizard — no product page, no "Accept" screen.
- * When they finish, the product is in their portal.
+ * club, book…). A visitor who isn't logged in sees the enrollment wizard's
+ * details step right away; the enrollment is created only when they press
+ * Continue (so opening the link and leaving leaves nothing behind). When they
+ * finish, the product is in their portal.
  *
  * Signed-in clients who already have it go to their portal; one whose
  * membership is on hold goes to Billing; an unfinished signup continues.
@@ -26,6 +29,8 @@ export default function ProductEnrollPage() {
   const { t, direction, loading: translationsLoading } = useLanguage();
 
   const [error, setError] = useState<string | null>(null);
+  // Logged in? A client goes on as before; a visitor gets the wizard with no enrollment yet.
+  const [guest, setGuest] = useState<boolean | null>(null);
   // React runs effects twice in development; one visit = one enrollment.
   const started = useRef(false);
 
@@ -78,8 +83,13 @@ export default function ProductEnrollPage() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    void start();
+    void supabase.auth.getUser().then(({ data: { user } }) => {
+      setGuest(!user);
+      if (user) void start();
+    });
   }, [start]);
+
+  if (guest) return <EnrollmentWizard enrollmentId="" token={null} productId={productId} />;
 
   return (
     <div className="flex min-h-screen items-center justify-center p-4" dir={direction}>

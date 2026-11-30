@@ -155,15 +155,23 @@ export interface EnrollmentWizardProps {
    * payment step shown in place instead of moving to the pay page.
    */
   embedded?: boolean;
+  /**
+   * A product's link opened by a visitor who isn't logged in: no enrollment
+   * exists yet. The wizard shows the product and the details step; pressing
+   * Continue creates the enrollment (with those details) and goes on to it.
+   */
+  productId?: string;
 }
 
 /**
  * The enrollment wizard (profile → agreement → payment → account). Used by
  * the /enroll/wizard/[id] page and, embedded, by the portal's child page.
  */
-export default function EnrollmentWizard({ enrollmentId, token, embedded: embeddedProp = false }: EnrollmentWizardProps) {
+export default function EnrollmentWizard({ enrollmentId, token, embedded: embeddedProp = false, productId }: EnrollmentWizardProps) {
   const router = useRouter();
   const enrollmentToken = token;
+  // No enrollment yet: only the product, until the details are given.
+  const preview = !token && !!productId;
   // Embedded by the portal directly, or (older path) loaded inside a frame.
   const embedded = embeddedProp || isEmbedded();
   const [showPaymentInline, setShowPaymentInline] = useState(false);
@@ -344,6 +352,10 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
   useEffect(() => {
     const initializeEnrollment = async () => {
       if (!enrollmentToken) {
+        if (preview) {
+          await loadPreview();
+          return;
+        }
         setError('Missing enrollment token. Please use the invitation link.');
         setLoading(false);
         return;
@@ -794,7 +806,53 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
     fetchAvailablePlans();
   }, [currentStep, enrollment?.alternative_payment_plan_ids, enrollment?.product_id, enrollment?.payment_plan_id, selectedPlanId]);
 
+  // The product alone, shaped like the enrollment (no enrollment exists yet).
+  const loadPreview = async () => {
+    try {
+      const res = await fetch(`/api/public/enroll/preview?product_id=${encodeURIComponent(productId ?? '')}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(t('enroll.direct.notFound', 'This product is not open for enrollment.'));
+      const data = await res.json();
+      setEnrollment(data);
+      setSummaryExtra({ imageUrl: data.product_image_url ?? null, installments: !!data.installments });
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Continue on the details step, before any enrollment exists: make it now,
+  // with these details, and go on to it (the details step is then done).
+  const startWithDetails = async () => {
+    const res = await fetch('/api/public/enroll', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ product_id: productId, profile: profileData }),
+    }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (res?.status === 409 && data.code === 'account_exists') {
+      setEmailError(t('enrollment.wizard.profile.email.exists', 'An account with this email already exists. Please login to enroll.'));
+      setEmailExistsDetected(true);
+      setProcessing(false);
+      return;
+    }
+    if (res?.status === 409 && data.redirect) {
+      router.replace(data.redirect);
+      return;
+    }
+    if (!res?.ok || !data.enrollment_token) {
+      setError(t('enroll.direct.failed', "We couldn't open the enrollment. Please try again."));
+      setProcessing(false);
+      return;
+    }
+    const newToken = data.enrollment_token as string;
+    const acc = await fetch(`/api/enrollments/token/${newToken}/accept`, { method: 'POST' }).catch(() => null);
+    const accData = acc ? await acc.json().catch(() => ({})) : {};
+    router.replace(acc?.ok ? accData.wizard_url || `/enroll/wizard/${accData.enrollment_id}?token=${newToken}` : `/enroll/${newToken}`);
+  };
+
   const fetchEnrollmentData = async (retryCount = 0, maxRetries = 3) => {
+    if (preview) return loadPreview();
     try {
       // Use token-based endpoint for unauthenticated access
       // Add cache-busting parameter to ensure fresh data
@@ -894,6 +952,14 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
   // The token rides in the address (sessionStorage is kept as a fallback),
   // so it survives the login page opening in another tab.
   const goToLogin = () => {
+    if (preview) {
+      // No enrollment yet: after logging in, the product link continues in the portal.
+      const query = new URLSearchParams({ product: productId! });
+      const email = profileData.email?.trim();
+      if (email) query.set('email', email);
+      window.location.href = `/login?${query}`;
+      return;
+    }
     sessionStorage.setItem('enrollment_return_id', enrollmentId);
     sessionStorage.setItem('enrollment_return_token', enrollmentToken || '');
     const email = profileData.email?.trim();
@@ -1258,6 +1324,12 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
         setPhoneError(t('enrollment.wizard.profile.phone.invalid', 'Please enter a valid phone number with country code'));
         setProcessing(false);
         return; // Don't throw - just return to stay on the form
+      }
+
+      // The product link with no enrollment yet: create it now, with these details.
+      if (preview) {
+        await startWithDetails();
+        return;
       }
 
       // Save to memory only - no database call!
