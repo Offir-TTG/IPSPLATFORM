@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
+import { isClaimableAccount } from '@/lib/enroll/claimableAccount';
 
 /**
  * POST /api/auth/check-email
@@ -14,6 +15,8 @@ import { createAdminClient } from '@/lib/supabase/server';
  * Response:
  * - exists: boolean
  * - user_id?: string (if exists)
+ * - claimable: boolean (a client account never logged in: the enrollment
+ *   wizard goes on as for a new client and sets its password at the end)
  */
 export async function POST(request: NextRequest) {
   try {
@@ -32,7 +35,7 @@ export async function POST(request: NextRequest) {
     // Check if email exists in users table
     const { data: existingUser, error } = await supabase
       .from('users')
-      .select('id')
+      .select('id, role')
       .eq('email', email.toLowerCase().trim())
       .maybeSingle();
 
@@ -46,7 +49,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       exists: !!existingUser,
-      user_id: existingUser?.id
+      user_id: existingUser?.id,
+      claimable: existingUser ? await isClaimableAccount(supabase, existingUser) : false,
     });
 
   } catch (error: any) {

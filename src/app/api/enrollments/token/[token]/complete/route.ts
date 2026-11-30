@@ -8,6 +8,7 @@ import { loadIntegration } from '@/lib/integrations/store';
 import { attachPendingChild } from '@/lib/family/coachingEnrollment';
 import { clubLandingFor } from '@/lib/payments/clubLanding';
 import { NEW_CLIENT_ROLE } from '@/lib/auth/roles';
+import { isClaimableAccount } from '@/lib/enroll/claimableAccount';
 
 // Creates the account and talks to Stripe, contacts and email in one request;
 // the short default limit could cut it off halfway at busy times.
@@ -328,11 +329,18 @@ export async function POST(
       // Check if user with this email already exists
       const { data: existingUser } = await supabase
         .from('users')
-        .select('id, email')
-        .eq('email', profileData.email)
-        .single();
+        .select('id, email, role, tenant_id')
+        .eq('email', String(profileData.email).toLowerCase().trim())
+        .maybeSingle();
 
-      if (existingUser) {
+      // A client account that was never used (made by the team or an import,
+      // never logged in): this enrollment sets its password and lands on it.
+      const claimed =
+        existingUser && existingUser.tenant_id === enrollment.tenant_id && (await isClaimableAccount(supabase, existingUser))
+          ? existingUser.id
+          : null;
+
+      if (existingUser && !claimed) {
         return NextResponse.json(
           {
             error: 'An account with this email already exists. Please login instead.',
@@ -344,15 +352,22 @@ export async function POST(
       }
 
       // Create Supabase Auth user using admin.createUser to bypass email confirmation
-      const { data: newAuthData, error: authError } = await supabase.auth.admin.createUser({
-        email: profileData.email,
-        password: password,
-        email_confirm: true, // Mark email as confirmed immediately
-        user_metadata: {
-          first_name: profileData.first_name,
-          last_name: profileData.last_name
-        }
-      });
+      // (or, for a never-used client account, give it the chosen password).
+      const { data: newAuthData, error: authError } = claimed
+        ? await supabase.auth.admin.updateUserById(claimed, {
+            password: password,
+            email_confirm: true,
+            user_metadata: { first_name: profileData.first_name, last_name: profileData.last_name },
+          })
+        : await supabase.auth.admin.createUser({
+            email: profileData.email,
+            password: password,
+            email_confirm: true, // Mark email as confirmed immediately
+            user_metadata: {
+              first_name: profileData.first_name,
+              last_name: profileData.last_name
+            }
+          });
 
       if (authError || !newAuthData.user) {
         console.error('Error creating auth user:', authError);
@@ -366,7 +381,20 @@ export async function POST(
 
       // Create user profile in users table BEFORE signing in
       // This must happen while we still have admin privileges
-      const { error: userError } = await supabase
+      // (a never-used account already has one: its details are brought up to date).
+      const { error: userError } = claimed
+        ? await supabase
+            .from('users')
+            .update({
+              first_name: profileData.first_name,
+              last_name: profileData.last_name,
+              phone: profileData.phone,
+              location: profileData.address,
+              status: 'active',
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', claimed)
+        : await supabase
         .from('users')
         .insert({
           id: newAuthData.user.id,
@@ -395,7 +423,12 @@ export async function POST(
 
       // CRITICAL: Add user to tenant_users table BEFORE signing in
       // This must happen while we still have admin privileges (RLS bypass)
-      const { error: tenantUserError } = await supabase
+      const { data: alreadyMember } = claimed
+        ? await supabase.from('tenant_users').select('user_id').eq('tenant_id', enrollment.tenant_id).eq('user_id', claimed).maybeSingle()
+        : { data: null };
+      const { error: tenantUserError } = alreadyMember
+        ? { error: null }
+        : await supabase
         .from('tenant_users')
         .insert({
           tenant_id: enrollment.tenant_id,

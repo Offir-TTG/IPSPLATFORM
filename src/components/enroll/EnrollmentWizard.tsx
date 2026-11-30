@@ -934,7 +934,9 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
       if (checkResponse.ok) {
         const checkData = await checkResponse.json();
         console.log('[Wizard] ✅ Email check response:', checkData);
-        return checkData.exists || false;
+        // A client account never logged in goes on like a new client (it sets
+        // its password at the end); only an account in use asks to log in.
+        return !!checkData.exists && !checkData.claimable;
       } else {
         console.error('[Wizard] ❌ Email check failed:', checkResponse.status);
       }
