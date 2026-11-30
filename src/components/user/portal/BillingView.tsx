@@ -32,6 +32,8 @@ type Invoice = {
   hosted_invoice_url?: string | null;
   invoice_pdf?: string | null;
   description: string;
+  /** How a payment without an invoice was paid ("Visa •••• 4242", "מזומן"). */
+  method?: string | null;
 };
 
 const HISTORY_FIRST = 3;
@@ -285,6 +287,12 @@ export function BillingView({ data }: { data: BillingData }) {
                           <>
                             {' · '}
                             <span dir="ltr">{inv.number}</span>
+                          </>
+                        )}
+                        {inv.method && (
+                          <>
+                            {' · '}
+                            <bdi>{inv.method}</bdi>
                           </>
                         )}
                       </span>

@@ -242,7 +242,7 @@ return NextResponse.json({
 async function loosePayments(userId: string) {
   const { data } = await createAdminClient()
     .from('payments')
-    .select('id, amount, currency, status, paid_at, created_at, refunded_amount, stripe_payment_intent_id, metadata')
+    .select('id, amount, currency, status, paid_at, created_at, refunded_amount, stripe_payment_intent_id, payment_method, metadata')
     .eq('user_id', userId)
     .is('enrollment_id', null)
     .is('payment_schedule_id', null)
@@ -267,6 +267,22 @@ async function loosePayments(userId: string) {
       description: unlinkedTitle(p.metadata, 'תשלום'),
       metadata: {} as Record<string, string>,
       payment_intent: (p.stripe_payment_intent_id as string | null) ?? null,
+      method: paidWith(p),
     };
   });
+}
+
+const BRANDS: Record<string, string> = { visa: 'Visa', mastercard: 'Mastercard', amex: 'American Express', discover: 'Discover', diners: 'Diners Club', jcb: 'JCB', unionpay: 'UnionPay' };
+const METHODS: Record<string, string> = { cash: 'מזומן', bank_transfer: 'העברה בנקאית', check: 'צ׳ק', other: 'תשלום ידני' };
+
+/** How the client paid, in Hebrew: "Visa •••• 4242", "מזומן", "העברה בנקאית"… */
+function paidWith(p: any): string | null {
+  const card = typeof p.metadata?.card === 'string' ? p.metadata.card.trim() : '';
+  if (card) {
+    const [brand, last4] = card.split(/s+/);
+    const name = BRANDS[brand?.toLowerCase()] ?? (brand ? brand.charAt(0).toUpperCase() + brand.slice(1) : 'כרטיס');
+    return last4 ? `${name} •••• ${last4}` : name;
+  }
+  if (p.payment_method === 'card' || p.stripe_payment_intent_id) return 'כרטיס אשראי';
+  return METHODS[p.payment_method] ?? (p.payment_method ? 'תשלום ידני' : null);
 }
