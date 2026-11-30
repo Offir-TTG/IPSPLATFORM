@@ -225,6 +225,22 @@ export async function GET(request: NextRequest) {
       return aKey < bKey ? 1 : -1;
     });
 
+  // Money taken with no enrollment ("Charge a card", an off-schedule payment)
+  // isn't in any enrollment's paid amount; it still counts as paid.
+  const { data: loose } = await supabase
+    .from('payments')
+    .select('amount, refunded_amount, currency, paid_at, created_at, metadata')
+    .in('user_id', userIds)
+    .is('enrollment_id', null)
+    .in('status', ['paid', 'partially_refunded']);
+  for (const p of loose ?? []) {
+    totalPaid += Number(p.amount || 0) - Number(p.refunded_amount || 0);
+    if (!currency && p.currency) currency = p.currency;
+    const at = p.paid_at || (p.metadata as any)?.payment_date || p.created_at;
+    if (at && (!lastPurchaseAt || at > lastPurchaseAt)) lastPurchaseAt = at;
+  }
+  totalPaid = Math.round(totalPaid * 100) / 100;
+
   return NextResponse.json({
     // "Customer" is reserved for paid commitment — at least one
     // payment hit the books, regardless of whether the plan is

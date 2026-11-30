@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { loadUnlinkedPaid } from '@/lib/payments/unlinkedPayments';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,7 +33,11 @@ export async function GET(request: NextRequest) {
       .select('id, user_id')
       .eq('tenant_id', tenantId);
 
-    if (!enrollments || enrollments.length === 0) {
+    // Money taken with no plan behind it ("Charge a card", an off-schedule
+    // payment with no enrollment) counts toward the client's revenue too.
+    const unlinked = (await loadUnlinkedPaid(supabase, tenantId)).filter((p) => p.user_id);
+
+    if ((!enrollments || enrollments.length === 0) && unlinked.length === 0) {
       return NextResponse.json({
         userSegments: [],
         averageRevenue: 0,
@@ -41,7 +46,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Get user IDs
-    const userIds = [...new Set(enrollments.map(e => e.user_id))];
+    const userIds = [...new Set([...(enrollments ?? []).map(e => e.user_id), ...unlinked.map((p) => p.user_id as string)])];
 
     // Get all users with their roles
     const { data: users } = await supabase
@@ -50,7 +55,7 @@ export async function GET(request: NextRequest) {
       .in('id', userIds);
 
     // Get enrollment IDs
-    const enrollmentIds = enrollments.map(e => e.id);
+    const enrollmentIds = (enrollments ?? []).map(e => e.id);
 
     // Get all payment schedules for these enrollments
     const { data: paymentSchedules } = await supabase
@@ -73,7 +78,7 @@ export async function GET(request: NextRequest) {
     // Group by user role/segment
     const segmentStats = new Map<string, { users: Set<string>; revenue: number }>();
 
-    enrollments.forEach((enrollment: any) => {
+    (enrollments ?? []).forEach((enrollment: any) => {
       const userId = enrollment.user_id;
       const userRole = userRoleMap.get(userId) || 'student';
 
@@ -95,6 +100,15 @@ export async function GET(request: NextRequest) {
           stats.revenue += parseFloat(schedule.amount?.toString() || '0');
         }
       });
+    });
+
+    unlinked.forEach((p) => {
+      const userRole = userRoleMap.get(p.user_id as string) || 'student';
+      const segment = userRole === 'instructor' ? 'instructors' : userRole === 'admin' ? 'staff' : 'students';
+      if (!segmentStats.has(segment)) segmentStats.set(segment, { users: new Set(), revenue: 0 });
+      const stats = segmentStats.get(segment)!;
+      stats.users.add(p.user_id as string);
+      if (p.status !== 'refunded') stats.revenue += p.amount;
     });
 
     // Convert to array format

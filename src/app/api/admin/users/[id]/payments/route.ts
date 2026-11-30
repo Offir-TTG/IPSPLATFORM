@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
+import { unlinkedTitle } from '@/lib/payments/unlinkedPayments';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,23 +56,25 @@ export async function GET(
       (enrollments ?? []).map((e: any) => [e.id, e.product?.title ?? '']),
     );
 
-    if (enrollmentIds.length === 0) {
-      return NextResponse.json({
-        upcoming: { rows: [], total: 0, page: upPage, per_page: upPer },
-        history: { rows: [], total: 0, page: histPage, per_page: histPer },
-      });
-    }
-
     const upFrom = (upPage - 1) * upPer;
     const upTo = upFrom + upPer - 1;
     const histFrom = (histPage - 1) * histPer;
     const histTo = histFrom + histPer - 1;
 
+    // History also holds the client's payments with no enrollment behind them
+    // (e.g. a card charged from "Charge a card" without linking it).
+    const UUID_RE = /^[0-9a-f-]{36}$/i;
+    if (!UUID_RE.test(params.id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    const unlinked = `and(user_id.eq.${params.id},enrollment_id.is.null)`;
+    const historyFilter = enrollmentIds.length ? `enrollment_id.in.(${enrollmentIds.join(',')}),${unlinked}` : unlinked;
+
     const [
       { data: upcomingRaw, count: upcomingTotal },
       { data: historyRaw, count: historyTotal },
     ] = await Promise.all([
-      adminClient
+      enrollmentIds.length === 0
+        ? Promise.resolve({ data: [] as any[], count: 0 })
+        : adminClient
         .from('payment_schedules')
         .select(
           'id, enrollment_id, amount, currency, scheduled_date, status, payment_type, payment_number, retry_count, next_retry_date',
@@ -84,10 +87,10 @@ export async function GET(
       adminClient
         .from('payments')
         .select(
-          'id, enrollment_id, amount, currency, status, payment_type, paid_at, created_at, refunded_amount, stripe_payment_intent_id',
+          'id, enrollment_id, amount, currency, status, payment_type, paid_at, created_at, refunded_amount, stripe_payment_intent_id, metadata',
           { count: 'exact' },
         )
-        .in('enrollment_id', enrollmentIds)
+        .or(historyFilter)
         .order('created_at', { ascending: false })
         .range(histFrom, histTo),
     ]);
@@ -99,9 +102,9 @@ export async function GET(
       is_overdue: p.status === 'pending' && new Date(p.scheduled_date).getTime() < now,
     }));
 
-    const historyRows = (historyRaw ?? []).map((p: any) => ({
+    const historyRows = (historyRaw ?? []).map(({ metadata, ...p }: any) => ({
       ...p,
-      product_title: productTitleByEnrollment.get(p.enrollment_id) ?? '',
+      product_title: p.enrollment_id ? productTitleByEnrollment.get(p.enrollment_id) ?? '' : unlinkedTitle(metadata, ''),
     }));
 
     return NextResponse.json({

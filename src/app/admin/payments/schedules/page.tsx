@@ -8,17 +8,8 @@ import { AlertCircle, Calendar, CheckCircle2, Clock, RefreshCw, Search, SlidersH
 import { AdminLayout } from '@/components/admin/AdminLayout';
 import { useAdminLanguage } from '@/context/AppContext';
 import { useToast } from '@/components/ui/use-toast';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { CardSelectionDialog } from '@/components/admin/CardSelectionDialog';
+import { ChargeScheduleDialog } from '@/components/admin/payments/ChargeScheduleDialog';
 import {
   ClearFilters,
   FilterSelect,
@@ -243,9 +234,16 @@ export default function SchedulesPage() {
   const done = (key: string, fallback: string) => toast({ title: t('common.success', 'Success'), description: t(key, fallback) });
 
   // ── Actions (same requests as before) ──
-  const chargeNow = async (s: PaymentSchedule) => {
+  // Charging by hand: the card the admin chose, and that the client agreed.
+  const chargeBody = (cardId?: string) => ({
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ payment_method_id: cardId, client_agreed: true }),
+  });
+
+  const chargeNow = async (s: PaymentSchedule, cardId?: string): Promise<boolean> => {
     try {
-      const response = await fetch(`/api/admin/payments/schedules/${s.id}/charge-now`, { method: 'POST' });
+      const response = await fetch(`/api/admin/payments/schedules/${s.id}/charge-now`, chargeBody(cardId));
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         throw new Error(errorData.error || 'Failed to charge payment');
@@ -253,14 +251,16 @@ export default function SchedulesPage() {
       done('admin.payments.schedules.chargeNowSuccess', 'Payment initiated successfully. Invoice will be charged automatically.');
       changed();
       startPolling();
+      return true;
     } catch (error: any) {
       fail(error, 'admin.payments.schedules.chargeNowError', 'Failed to charge payment');
+      return false;
     }
   };
 
-  const retry = async (s: PaymentSchedule) => {
+  const retry = async (s: PaymentSchedule, cardId?: string): Promise<boolean> => {
     try {
-      const response = await fetch(`/api/admin/payments/schedules/${s.id}/retry`, { method: 'POST' });
+      const response = await fetch(`/api/admin/payments/schedules/${s.id}/retry`, chargeBody(cardId));
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         throw new Error(errorData.error || 'Failed to retry payment');
@@ -268,8 +268,10 @@ export default function SchedulesPage() {
       done('admin.payments.schedules.retrySuccess', 'Payment retry initiated');
       changed();
       startPolling();
+      return true;
     } catch (error: any) {
       fail(error, 'admin.payments.schedules.retryError', 'Failed to retry payment');
+      return false;
     }
   };
 
@@ -646,38 +648,26 @@ export default function SchedulesPage() {
         }
       />
 
-      {/* Charging asks first (new: it used to charge on one click) */}
-      <AlertDialog open={!!confirm} onOpenChange={(v) => !v && setConfirm(null)}>
-        <AlertDialogContent dir={direction}>
-          <AlertDialogHeader className="text-start">
-            <AlertDialogTitle>
-              {confirm?.kind === 'retry'
-                ? t('admin.payments.schedules.confirm.retryTitle', 'Try charging {amount} again?').replace('{amount}', money(Number(confirm?.schedule.amount ?? 0), confirm?.schedule.currency))
-                : t('admin.payments.schedules.confirm.chargeTitle', 'Charge {amount} now?').replace('{amount}', money(Number(confirm?.schedule.amount ?? 0), confirm?.schedule.currency))}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('admin.payments.schedules.confirm.text', 'The saved card of {name} will be charged right away for payment {n} of {product}.')
-                .replace('{name}', confirm?.schedule.user_name ?? '')
-                .replace('{n}', String(confirm?.schedule.payment_number ?? ''))
-                .replace('{product}', confirm?.schedule.product_name ?? '')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="gap-2">
-            <AlertDialogCancel>{t('admin.payments.schedules.confirm.notNow', 'Not now')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                const c = confirm;
-                setConfirm(null);
-                if (!c) return;
-                if (c.kind === 'retry') void retry(c.schedule);
-                else void chargeNow(c.schedule);
-              }}
-            >
-              {confirm?.kind === 'retry' ? t('admin.payments.schedules.retryPayment', 'Retry Payment') : t('admin.payments.schedules.chargeNow', 'Charge Now')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {/* Charging asks first: which card, and that the client agreed */}
+      <ChargeScheduleDialog
+        target={
+          confirm
+            ? {
+                kind: confirm.kind,
+                id: confirm.schedule.id,
+                amount: Number(confirm.schedule.amount),
+                currency: confirm.schedule.currency,
+                user_name: confirm.schedule.user_name,
+                product_name: confirm.schedule.product_name,
+                payment_number: confirm.schedule.payment_number,
+              }
+            : null
+        }
+        onClose={() => setConfirm(null)}
+        onCharge={(target, cardId) =>
+          confirm ? (target.kind === 'retry' ? retry(confirm.schedule, cardId) : chargeNow(confirm.schedule, cardId)) : Promise.resolve(false)
+        }
+      />
 
       {/* The same dialogs as before */}
       <AdjustDateDialog open={!!adjustFor} schedule={adjustFor} onClose={() => setAdjustFor(null)} onAdjust={adjustDate} direction={direction} />

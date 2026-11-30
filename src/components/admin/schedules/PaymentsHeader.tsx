@@ -2,11 +2,12 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Calendar, CheckCircle2, DollarSign, Wallet } from 'lucide-react';
+import { Calendar, CheckCircle2, CreditCard, DollarSign, Wallet } from 'lucide-react';
 import { useAdminLanguage } from '@/context/AppContext';
 import { useToast } from '@/components/ui/use-toast';
 import { PageTitle, kitButton } from '@/components/admin/notifications/kit';
 import { RecordStandalonePaymentDialog } from './ScheduleDialogs';
+import { ChargeCardDialog } from '@/components/admin/payments/ChargeCardDialog';
 
 /**
  * The top of the one Payments page: the title, the two tabs (Planned and
@@ -26,6 +27,7 @@ export function PaymentsHeader({
   const { t } = useAdminLanguage();
   const { toast } = useToast();
   const [standaloneOpen, setStandaloneOpen] = useState(false);
+  const [chargeOpen, setChargeOpen] = useState(false);
 
   const tabs = [
     { key: 'planned', href: '/admin/payments/schedules', icon: Calendar, label: t('admin.payments.combined.tabPlanned', 'Planned') },
@@ -40,10 +42,16 @@ export function PaymentsHeader({
         badge={badge}
         description={t('admin.payments.combined.description', 'What is planned, what was paid, and what was refunded, across all enrollments.')}
         actions={
-          <button type="button" onClick={() => setStandaloneOpen(true)} className={kitButton.primary}>
-            <DollarSign className="h-4 w-4" aria-hidden />
-            {t('admin.payments.schedules.recordStandalone', 'Record off-schedule payment')}
-          </button>
+          <>
+            <button type="button" onClick={() => setChargeOpen(true)} className={kitButton.primary}>
+              <CreditCard className="h-4 w-4" aria-hidden />
+              {t('admin.payments.charge.title', 'Charge a card')}
+            </button>
+            <button type="button" onClick={() => setStandaloneOpen(true)} className={kitButton.secondary}>
+              <DollarSign className="h-4 w-4" aria-hidden />
+              {t('admin.payments.schedules.recordStandalone', 'Record off-schedule payment')}
+            </button>
+          </>
         }
       />
       <nav aria-label={t('admin.payments.combined.title', 'Payments')} className="-mt-1 flex gap-1 border-b border-border">
@@ -64,6 +72,7 @@ export function PaymentsHeader({
           );
         })}
       </nav>
+      <ChargeCardDialog open={chargeOpen} onClose={() => setChargeOpen(false)} onCharged={onRecorded} />
       <RecordStandalonePaymentDialog
         open={standaloneOpen}
         onClose={() => setStandaloneOpen(false)}

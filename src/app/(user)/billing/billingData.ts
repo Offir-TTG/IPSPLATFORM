@@ -2,6 +2,7 @@ import 'server-only';
 import { createAdminClient } from '@/lib/supabase/server';
 import { isDue, nextChargeable, type ScheduleRow } from '@/lib/payments/dueSchedules';
 import { loadMembershipView, money, type MembershipView } from '@/lib/portal/membership';
+import { unlinkedRowId, unlinkedTitle } from '@/lib/payments/unlinkedPayments';
 
 /**
  * Everything the "payments and memberships" page shows, read on the server
@@ -197,6 +198,32 @@ export async function loadBillingData(userId: string): Promise<BillingData> {
   let paidSum = 0;
   let paidCurrency = dueCurrency;
   const paidSchedules = (scheduleRows ?? []).filter((s: any) => s.status === 'paid');
+  // Payments with no enrollment behind them (e.g. a session the admin charged
+  // to the card after the client agreed): listed by what they were for.
+  const { data: looseRows } = await admin
+    .from('payments')
+    .select('id, amount, currency, status, paid_at, created_at, refunded_amount, stripe_invoice_id, metadata')
+    .eq('user_id', userId)
+    .is('enrollment_id', null)
+    .is('payment_schedule_id', null)
+    .in('status', ['paid', 'succeeded', 'completed', 'refunded', 'partially_refunded']);
+  const looseHistory = (looseRows ?? []).map((p: any) => {
+    const when = p.paid_at || p.metadata?.payment_date || p.created_at;
+    const refunded = Number(p.refunded_amount || 0);
+    if (year(new Date(when)) === thisYear) {
+      paidSum += Number(p.amount) - refunded;
+      paidCurrency = p.currency || paidCurrency;
+    }
+    return {
+      key: unlinkedRowId(p.id),
+      sort: new Date(when).getTime(),
+      what: unlinkedTitle(p.metadata, 'תשלום'),
+      date: fullDate(when),
+      sum: money(Number(p.amount), p.currency),
+      refunded: refunded > 0 ? money(refunded, p.currency) : null,
+      invoiceId: p.stripe_invoice_id || null,
+    };
+  });
   const paymentBySchedule = new Map((paymentRows ?? []).filter((p: any) => p.payment_schedule_id).map((p: any) => [p.payment_schedule_id, p]));
   const history: BillingHistory[] = paidSchedules
     .map((s: any) => {
@@ -226,6 +253,7 @@ export async function loadBillingData(userId: string): Promise<BillingData> {
         invoiceId: s.stripe_invoice_id || p?.stripe_invoice_id || null,
       };
     })
+    .concat(looseHistory)
     .sort((a, b) => b.sort - a.sort)
     .map(({ sort, ...h }) => h);
 

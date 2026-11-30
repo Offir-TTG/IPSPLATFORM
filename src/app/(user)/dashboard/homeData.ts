@@ -31,7 +31,7 @@ export type HomeSession = {
 
 export type HomeSpace = {
   key: string;
-  kind: 'program' | 'club' | 'coaching';
+  kind: 'program' | 'club' | 'coaching' | 'expert';
   title: string;
   kicker: string;
   color: string;

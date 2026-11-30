@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { loadUnlinkedPaid } from '@/lib/payments/unlinkedPayments';
 
 export const dynamic = 'force-dynamic';
 
@@ -83,9 +84,17 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    // Money taken with no plan behind it (a card charged from "Charge a card",
+    // an off-schedule payment with no enrollment) has no schedule; added here.
+    const previousStart = new Date(startDate.getTime() - (now.getTime() - startDate.getTime()));
+    const unlinkedAll = await loadUnlinkedPaid(supabase, tenantId, { from: previousStart });
+    const unlinked = unlinkedAll.filter((p) => new Date(p.at) >= startDate);
+    const unlinkedBefore = unlinkedAll.filter((p) => new Date(p.at) < startDate);
+
     // Calculate summary statistics
-    const totalRevenue = paidSchedules.reduce((sum, s) => sum + parseFloat(s.amount.toString()), 0);
-    const transactionCount = paidSchedules.length;
+    const totalRevenue =
+      paidSchedules.reduce((sum, s) => sum + parseFloat(s.amount.toString()), 0) + unlinked.reduce((sum, p) => sum + p.amount, 0);
+    const transactionCount = paidSchedules.length + unlinked.length;
     const avgTransaction = transactionCount > 0 ? totalRevenue / transactionCount : 0;
 
     // Get currency (use first transaction's currency or default to USD)
@@ -114,10 +123,11 @@ export async function GET(request: NextRequest) {
       .gt('refunded_amount', 0);
     const payments = (allPayments ?? []).filter(p => p.payment_schedule_id && periodScheduleIds.has(p.payment_schedule_id));
 
-    const totalRefunds = payments?.reduce((sum, p) => {
-      const refunded = parseFloat(p.refunded_amount?.toString() || '0');
-      return sum + refunded;
-    }, 0) || 0;
+    const totalRefunds =
+      (payments?.reduce((sum, p) => {
+        const refunded = parseFloat(p.refunded_amount?.toString() || '0');
+        return sum + refunded;
+      }, 0) || 0) + unlinked.reduce((sum, p) => sum + p.refunded, 0);
 
     // Calculate net revenue (total paid - refunds)
     const netRevenue = totalRevenue - totalRefunds;
@@ -137,6 +147,16 @@ export async function GET(request: NextRequest) {
         revenueByDate[date] = { date, grossRevenue: 0, refunds: 0, netRevenue: 0, transactions: 0 };
       }
       revenueByDate[date].grossRevenue += parseFloat(schedule.amount.toString());
+      revenueByDate[date].transactions += 1;
+    });
+
+    unlinked.forEach((p) => {
+      const date = new Date(p.at).toISOString().split('T')[0];
+      if (!revenueByDate[date]) {
+        revenueByDate[date] = { date, grossRevenue: 0, refunds: 0, netRevenue: 0, transactions: 0 };
+      }
+      revenueByDate[date].grossRevenue += p.amount;
+      revenueByDate[date].refunds += p.refunded;
       revenueByDate[date].transactions += 1;
     });
 
@@ -173,8 +193,15 @@ export async function GET(request: NextRequest) {
       grossRevenueByTypeMap[type] = (grossRevenueByTypeMap[type] || 0) + parseFloat(schedule.amount.toString());
     });
 
+    unlinked.forEach((p) => {
+      grossRevenueByTypeMap[p.kind] = (grossRevenueByTypeMap[p.kind] || 0) + p.amount;
+    });
+
     // Group refunds by payment type (ACTUAL - from payments table)
     const refundsByTypeMap: Record<string, number> = {};
+    unlinked.forEach((p) => {
+      if (p.refunded > 0) refundsByTypeMap[p.kind] = (refundsByTypeMap[p.kind] || 0) + p.refunded;
+    });
     if (payments && payments.length > 0) {
       payments.forEach(payment => {
         const refundAmount = parseFloat(payment.refunded_amount?.toString() || '0');
@@ -211,10 +238,12 @@ export async function GET(request: NextRequest) {
       .gte('paid_date', previousPeriodStart.toISOString())
       .lt('paid_date', startDate.toISOString());
 
-    const previousRevenue = previousSchedules?.reduce((sum, s) => sum + parseFloat(s.amount.toString()), 0) || 0;
+    const previousRevenue =
+      (previousSchedules?.reduce((sum, s) => sum + parseFloat(s.amount.toString()), 0) || 0) +
+      unlinkedBefore.reduce((sum, p) => sum + p.amount, 0);
     const revenueGrowth = previousRevenue > 0 ? ((totalRevenue - previousRevenue) / previousRevenue) * 100 : 0;
 
-    const previousCount = previousSchedules?.length || 0;
+    const previousCount = (previousSchedules?.length || 0) + unlinkedBefore.length;
     const previousAvg = previousCount > 0 ? previousRevenue / previousCount : 0;
     const avgGrowth = previousAvg > 0 ? ((avgTransaction - previousAvg) / previousAvg) * 100 : 0;
 

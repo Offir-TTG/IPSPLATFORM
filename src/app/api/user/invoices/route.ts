@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { getStripeClient } from '@/lib/payments/getStripeClient';
+import { createAdminClient } from '@/lib/supabase/server';
+import { unlinkedRowId, unlinkedTitle } from '@/lib/payments/unlinkedPayments';
 export const dynamic = 'force-dynamic';
 
 /**
@@ -65,18 +67,23 @@ export async function GET(request: NextRequest) {
 
     console.log(`[User Invoices] Found ${customerIds.size} unique Stripe customer IDs for user ${user.id}`);
 
-    // If user doesn't have any Stripe customer IDs, return empty array
-    if (customerIds.size === 0) {
-      return NextResponse.json({
-        success: true,
-        invoices: [],
-      });
-    }
-
     // Get query parameters
     const searchParams = request.nextUrl.searchParams;
     const statusFilter = searchParams.get('status');
     const enrollmentIdFilter = searchParams.get('enrollment_id');
+
+    // Payments with no invoice and no enrollment (e.g. a session the admin
+    // charged to the card after the client agreed) are listed too.
+    const loose = enrollmentIdFilter ? [] : await loosePayments(user.id);
+    const only = (rows: any[]) => (statusFilter ? rows.filter((r) => r.status === statusFilter) : rows);
+
+    // If user doesn't have any Stripe customer IDs, there are no invoices
+    if (customerIds.size === 0) {
+      return NextResponse.json({
+        success: true,
+        invoices: only(loose),
+      });
+    }
 
     // Get Stripe client from database
     let stripe;
@@ -85,10 +92,10 @@ export async function GET(request: NextRequest) {
       stripe = stripeConfig.stripe;
     } catch (error) {
       console.error('Error getting Stripe client:', error);
-      // If Stripe is not configured, return empty array
+      // If Stripe is not configured, there are no invoices
       return NextResponse.json({
         success: true,
-        invoices: [],
+        invoices: only(loose),
       });
     }
 
@@ -200,6 +207,19 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    // The card receipt for each loose card payment, when Stripe has one.
+    for (const p of loose) {
+      if (!p.payment_intent) continue;
+      try {
+        const pi: any = await stripe.paymentIntents.retrieve(p.payment_intent, { expand: ['latest_charge'] });
+        const charge = pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
+        if (charge?.receipt_url) p.hosted_invoice_url = charge.receipt_url;
+      } catch {
+        // No receipt link; the payment is still listed.
+      }
+    }
+    invoices = [...invoices, ...only(loose)];
+
     // Sort by created date (newest first)
     invoices.sort((a, b) => b.created - a.created);
 return NextResponse.json({
@@ -216,4 +236,37 @@ return NextResponse.json({
       { status: 500 }
     );
   }
+}
+
+/** The client's paid payments with no invoice and no enrollment, shaped like an invoice row. */
+async function loosePayments(userId: string) {
+  const { data } = await createAdminClient()
+    .from('payments')
+    .select('id, amount, currency, status, paid_at, created_at, refunded_amount, stripe_payment_intent_id, metadata')
+    .eq('user_id', userId)
+    .is('enrollment_id', null)
+    .is('payment_schedule_id', null)
+    .is('stripe_invoice_id', null)
+    .in('status', ['paid', 'succeeded', 'completed', 'refunded', 'partially_refunded']);
+  return (data ?? []).map((p: any) => {
+    const at = new Date(p.paid_at || p.metadata?.payment_date || p.created_at).getTime();
+    const status = p.status === 'refunded' || p.status === 'partially_refunded' ? p.status : 'paid';
+    return {
+      id: unlinkedRowId(p.id),
+      number: '',
+      status,
+      amount_due: 0,
+      amount_paid: Number(p.amount),
+      refund_amount: Number(p.refunded_amount || 0),
+      currency: String(p.currency || 'USD').toUpperCase(),
+      created: at,
+      due_date: null,
+      paid_at: at,
+      invoice_pdf: null,
+      hosted_invoice_url: null as string | null,
+      description: unlinkedTitle(p.metadata, 'תשלום'),
+      metadata: {} as Record<string, string>,
+      payment_intent: (p.stripe_payment_intent_id as string | null) ?? null,
+    };
+  });
 }

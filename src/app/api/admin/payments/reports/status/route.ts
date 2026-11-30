@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { loadUnlinkedPaid } from '@/lib/payments/unlinkedPayments';
 
 export const dynamic = 'force-dynamic';
 
@@ -84,10 +85,19 @@ export async function GET(request: NextRequest) {
       }
     });
 
+    // Money taken with no plan behind it (a card charged from "Charge a card",
+    // an off-schedule payment with no enrollment) counts as paid too. Its
+    // refunds are already in totalRefunds, so its full amount goes in here.
+    const unlinked = await loadUnlinkedPaid(supabase, tenantId);
+    unlinked.forEach((p) => {
+      if (p.status !== 'refunded') statusCounts.paid.count++;
+      statusCounts.paid.amount += p.amount;
+    });
+
     // Adjust paid amount to be NET (after refunds)
     const netPaidAmount = statusCounts.paid.amount - totalRefunds;
 
-    const totalSchedules = schedules.length;
+    const totalSchedules = schedules.length + unlinked.filter((p) => p.status !== 'refunded').length;
     const statusBreakdown = Object.entries(statusCounts).map(([status, data]) => {
       let amount = data.amount;
       // Show NET amount for paid status (gross - refunds)
@@ -140,6 +150,11 @@ export async function GET(request: NextRequest) {
           }
         }
       }
+    });
+
+    unlinked.forEach((p) => {
+      const monthKey = new Date(p.at).toISOString().slice(0, 7);
+      if (p.status !== 'refunded' && monthlyData[monthKey]) monthlyData[monthKey].paid++;
     });
 
     const statusOverTime = Object.values(monthlyData);

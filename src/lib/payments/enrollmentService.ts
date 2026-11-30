@@ -1037,6 +1037,10 @@ export async function recordStandalonePayment(
     transaction_reference?: string;
     notes?: string;
     payment_date?: string; // ISO; defaults to now
+    /** A card charge made here: its Stripe payment, so refunds find it. */
+    stripe_payment_intent_id?: string;
+    /** More facts kept with the payment (who charged it, the client agreed…). */
+    extra_metadata?: Record<string, unknown>;
   },
 ): Promise<{ payment_id: string }> {
   if (!payload.user_id) throw new Error('user_id required');
@@ -1102,11 +1106,15 @@ export async function recordStandalonePayment(
       transaction_id: payload.transaction_reference || `manual_${Date.now()}`,
       status: 'paid',
       payment_type: 'one_time',
+      ...(payload.stripe_payment_intent_id
+        ? { stripe_payment_intent_id: payload.stripe_payment_intent_id, paid_at: payload.payment_date ?? new Date().toISOString() }
+        : {}),
       metadata: {
         recorded_by: admin_id,
         notes: payload.notes,
         payment_type: 'manual_standalone',
         payment_date: payload.payment_date ?? new Date().toISOString(),
+        ...(payload.extra_metadata ?? {}),
       },
     })
     .select('id')

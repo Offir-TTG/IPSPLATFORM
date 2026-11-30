@@ -280,7 +280,13 @@ export function BillingView({ data }: { data: BillingData }) {
                     <span className="min-w-0 flex flex-col gap-0.5">
                       <b className="text-[14.5px] font-semibold">{invoiceTitle(inv.description)}</b>
                       <span className="text-[#73698a] text-[12.5px]">
-                        {dayLabel(inv.paid_at ?? inv.created)} · <span dir="ltr">{inv.number}</span>
+                        {dayLabel(inv.paid_at ?? inv.created)}
+                        {inv.number && (
+                          <>
+                            {' · '}
+                            <span dir="ltr">{inv.number}</span>
+                          </>
+                        )}
                       </span>
                     </span>
                     <span className="flex flex-col items-end gap-1">
@@ -296,7 +302,7 @@ export function BillingView({ data }: { data: BillingData }) {
                         )}
                         {inv.hosted_invoice_url && (
                           <a href={inv.hosted_invoice_url} target="_blank" rel="noopener noreferrer" className={link}>
-                            צפייה בחשבונית ↗
+                            {inv.id.startsWith('payment-') ? 'צפייה בקבלה ↗' : 'צפייה בחשבונית ↗'}
                           </a>
                         )}
                         {inv.invoice_pdf && (

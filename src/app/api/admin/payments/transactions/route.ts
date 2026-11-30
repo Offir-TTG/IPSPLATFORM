@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { unlinkedRowId, unlinkedTitle } from '@/lib/payments/unlinkedPayments';
 
 export const dynamic = 'force-dynamic';
 
@@ -67,8 +68,13 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Failed to fetch transactions' }, { status: 500 });
     }
 
+    // Payments with no plan behind them (a card charged from "Charge a card" or
+    // an off-schedule payment not linked to an enrollment) have no schedule
+    // row, so they are read from payments and listed with the rest.
+    const unlinked = productId ? [] : await unlinkedTransactions(supabase, tenantId, { status, dateFrom, dateTo });
+
     if (!schedules || schedules.length === 0) {
-      return NextResponse.json({ transactions: [] });
+      return NextResponse.json({ transactions: applySearch(unlinked, search) });
     }
 
     // Get unique enrollment IDs
@@ -191,7 +197,9 @@ export async function GET(request: NextRequest) {
       };
     }) || [];
 
-    let filteredTransactions = transactions;
+    let filteredTransactions = [...transactions, ...unlinked].sort(
+      (a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+    );
 
     // Filter by product
     if (productId) {
@@ -201,16 +209,7 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // Filter by search
-    if (search) {
-      const searchLower = search.toLowerCase();
-      filteredTransactions = filteredTransactions.filter((t: any) =>
-        t.user_name.toLowerCase().includes(searchLower) ||
-        t.user_email.toLowerCase().includes(searchLower) ||
-        t.product_name.toLowerCase().includes(searchLower) ||
-        t.transaction_id.toLowerCase().includes(searchLower)
-      );
-    }
+    filteredTransactions = applySearch(filteredTransactions, search);
 
     return NextResponse.json({ transactions: filteredTransactions });
 
@@ -218,4 +217,75 @@ export async function GET(request: NextRequest) {
     console.error('Error in GET /api/admin/payments/transactions:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
+}
+
+function applySearch<T extends { user_name: string; user_email: string; product_name: string; transaction_id: string }>(rows: T[], search: string | null): T[] {
+  if (!search) return rows;
+  const q = search.toLowerCase();
+  return rows.filter(
+    (t) =>
+      t.user_name.toLowerCase().includes(q) ||
+      t.user_email.toLowerCase().includes(q) ||
+      t.product_name.toLowerCase().includes(q) ||
+      t.transaction_id.toLowerCase().includes(q),
+  );
+}
+
+async function unlinkedTransactions(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  tenantId: string,
+  f: { status: string | null; dateFrom: string | null; dateTo: string | null },
+) {
+  let q = supabase
+    .from('payments')
+    .select('id, user_id, amount, currency, status, payment_method, transaction_id, stripe_payment_intent_id, refunded_amount, paid_at, created_at, metadata')
+    .eq('tenant_id', tenantId)
+    .is('payment_schedule_id', null)
+    .is('enrollment_id', null);
+  if (f.status === 'completed') q = q.eq('status', 'paid');
+  else if (f.status === 'pending') q = q.eq('status', 'pending');
+  else if (f.status === 'failed') q = q.eq('status', 'failed');
+  else if (f.status === 'refunded') q = q.in('status', ['refunded', 'partially_refunded']);
+  if (f.dateFrom) q = q.gte('created_at', f.dateFrom);
+  if (f.dateTo) {
+    const end = new Date(f.dateTo);
+    end.setHours(23, 59, 59, 999);
+    q = q.lte('created_at', end.toISOString());
+  }
+  const { data: rows, error } = await q;
+  if (error) {
+    console.error('Error fetching unlinked payments:', error);
+    return [];
+  }
+  if (!rows?.length) return [];
+  const { data: people } = await supabase
+    .from('users')
+    .select('id, first_name, last_name, email')
+    .in('id', [...new Set(rows.map((p: any) => p.user_id).filter(Boolean))]);
+  const byId = new Map((people ?? []).map((u: any) => [u.id, u]));
+  return rows.map((p: any) => {
+    const u: any = byId.get(p.user_id);
+    const meta = p.metadata ?? {};
+    const status =
+      p.status === 'refunded' || p.status === 'partially_refunded' || p.status === 'failed' || p.status === 'pending'
+        ? p.status
+        : 'completed';
+    return {
+      id: unlinkedRowId(p.id),
+      user_id: u?.id || '',
+      user_name: u ? `${u.first_name ?? ''} ${u.last_name ?? ''}`.trim() || u.email : 'Unknown User',
+      user_email: u?.email || '',
+      enrollment_id: '',
+      product_name: unlinkedTitle(meta, 'Payment'),
+      amount: parseFloat(p.amount || 0),
+      currency: p.currency || 'USD',
+      payment_method: meta.payment_type === 'admin_card_charge' ? 'card_charge' : 'manual',
+      transaction_id: p.stripe_payment_intent_id || p.transaction_id || p.id,
+      stripe_payment_intent_id: p.stripe_payment_intent_id,
+      status: status as 'completed' | 'pending' | 'failed' | 'refunded' | 'partially_refunded',
+      refund_amount: p.refunded_amount ? parseFloat(p.refunded_amount) : undefined,
+      created_at: p.paid_at || meta.payment_date || p.created_at,
+      metadata: { payment_type: meta.payment_type, paid_date: p.paid_at || meta.payment_date || p.created_at },
+    };
+  });
 }

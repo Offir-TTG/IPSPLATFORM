@@ -4,6 +4,7 @@ import type Stripe from 'stripe';
 import { getStripeClient } from '@/lib/payments/getStripeClient';
 import { refreshEnrollmentTotals } from '@/lib/payments/dueSchedules';
 import { refundPayment, refundableCents, type RefundablePayment } from '@/lib/payments/refunds';
+import { unlinkedPaymentId } from '@/lib/payments/unlinkedPayments';
 export const dynamic = 'force-dynamic';
 
 /**
@@ -49,6 +50,48 @@ export async function POST(
         { error: 'Refund reason is required' },
         { status: 400 }
       );
+    }
+
+    // A payment with no plan behind it (e.g. "Charge a card" not linked to an
+    // enrollment) is refunded straight from its payment row.
+    const unlinkedId = unlinkedPaymentId(scheduleId);
+    if (unlinkedId) {
+      const { data: row } = await adminClient
+        .from('payments')
+        .select('id, payment_schedule_id, stripe_payment_intent_id, amount, refunded_amount, metadata, currency, status')
+        .eq('id', unlinkedId)
+        .eq('tenant_id', userData.tenant_id)
+        .maybeSingle();
+      if (!row) return NextResponse.json({ error: 'Payment not found' }, { status: 404 });
+      if (!row.stripe_payment_intent_id) {
+        return NextResponse.json(
+          { error: 'This payment was not taken by card here, so it can’t be refunded from here.' },
+          { status: 400 },
+        );
+      }
+      const left = refundableCents(row as RefundablePayment);
+      const cents = is_full_refund ? left : Math.round(Number(amount) * 100);
+      if (!Number.isFinite(cents) || cents <= 0) return NextResponse.json({ error: 'Invalid refund amount' }, { status: 400 });
+      if (cents > left) {
+        return NextResponse.json({ error: `Only ${(left / 100).toFixed(2)} ${row.currency} is left to refund on this payment` }, { status: 400 });
+      }
+      const { stripe } = await getStripeClient(userData.tenant_id);
+      const result = await refundPayment(adminClient, stripe, row as RefundablePayment, cents, {
+        tenantId: userData.tenant_id,
+        enrollmentId: '',
+        reason,
+        adminId: user.id,
+        adminEmail: userData.email,
+      });
+      if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+      return NextResponse.json({
+        success: true,
+        refund_id: result.refund.id,
+        amount: cents / 100,
+        currency: row.currency,
+        status: result.refund.status,
+        message: `Refund of ${cents / 100} ${row.currency} processed successfully`,
+      });
     }
 
     // Get the payment schedule

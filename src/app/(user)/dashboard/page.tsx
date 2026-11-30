@@ -5,6 +5,7 @@ import { HomeHero } from '@/components/user/portal/HomeHero';
 import { KidsSection } from '@/components/user/portal/KidsSection';
 import { loadFamily } from '@/lib/portal/family';
 import { loadHomeData, type HomeItem, type HomeSpace } from './homeData';
+import { loadExpertSummary } from '@/lib/experts/school';
 import { ToComplete } from '@/components/user/portal/ToComplete';
 import { loadEnrollmentsToComplete } from '@/lib/payments/enrollmentsToComplete';
 import { loadParentCoaching } from '@/lib/portal/parentCoaching';
@@ -79,7 +80,7 @@ function SpaceCard({ s }: { s: HomeSpace }) {
         style={{ background: cover(s.color, s.imageUrl) }}
       >
         <span className="hidden lg:grid w-[42px] h-[42px] rounded-[13px] bg-white/[.18] place-items-center">
-          {s.kind === 'program' ? <CapIcon /> : s.kind === 'coaching' ? <PersonIcon /> : <SparkIcon />}
+          {s.kind === 'program' ? <CapIcon /> : s.kind === 'coaching' || s.kind === 'expert' ? <PersonIcon /> : <SparkIcon />}
         </span>
         {s.tag && (
           <span className="hidden lg:inline font-semibold text-xs px-2.5 py-[5px] rounded-full bg-white/[.16] border border-white/25">{s.tag}</span>
@@ -157,11 +158,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
   } = await supabase.auth.getUser();
   if (!user) redirect('/login');
 
-  const [data, kids, toComplete, myCoaching] = await Promise.all([
+  const [data, kids, toComplete, myCoaching, expert] = await Promise.all([
     loadHomeData(user.id),
     loadFamily(user.id),
     loadEnrollmentsToComplete(user.id),
     loadParentCoaching(user.id).catch(() => []),
+    // A directory expert gets their own space (the directory lives on the site).
+    loadExpertSummary(user.id).catch(() => null),
   ]);
   // The client's own coaching shows first among the spaces (approved mockup: "הליווי שלי").
   const coachingSpaces: HomeSpace[] = myCoaching.map((c) => {
@@ -179,7 +182,47 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
       progress: c.total ? Math.round((c.used / c.total) * 100) : null,
     };
   });
-  data.spaces = [...coachingSpaces, ...data.spaces];
+  const expertSpaces: HomeSpace[] =
+    expert && (expert.canEdit || expert.isPublished)
+      ? [
+          {
+            key: 'expert',
+            kind: 'expert',
+            title: 'הפרופיל שלי במאגר',
+            kicker: 'מאגר המדריכות',
+            color: '#6d4aa3',
+            // Their directory photo, as on their card on the site.
+            imageUrl: expert.photoUrl,
+            href: '/expert',
+            tag: 'מאגר',
+            line: expert.needsSetup
+              ? 'הפרופיל מחכה להשלמה'
+              : !expert.photoUrl
+                ? 'הוסיפו תמונה לכרטיס במאגר'
+              : `${expert.newEnquiries ? `${expert.newEnquiries} פניות חדשות · ` : ''}${expert.viewsThisMonth} צפיות החודש`,
+            progress: null,
+            status:
+              expert.state === 'pending'
+                ? { label: 'ממתין לאישור', tone: 'warn' }
+                : expert.state === 'returned'
+                  ? { label: 'הוחזר לתיקון', tone: 'warn' }
+                  : expert.isPublished
+                    ? { label: 'מופיע במאגר', tone: 'ok' }
+                    : { label: 'עוד לא פורסם', tone: 'off' },
+          },
+        ]
+      : [];
+  data.spaces = [...coachingSpaces, ...expertSpaces, ...data.spaces];
+  // What the spaces are, in plain words: only the kinds this client has.
+  const kinds = [
+    data.spaces.some((s) => s.kind === 'program') && 'תוכניות',
+    data.spaces.some((s) => s.kind === 'club') && 'מועדונים',
+    data.spaces.some((s) => s.kind === 'coaching') && 'ליווי',
+    data.spaces.some((s) => s.kind === 'expert') && 'הפרופיל במאגר',
+  ].filter(Boolean) as string[];
+  const spacesNote = kinds.length > 1
+    ? `${kinds.slice(0, -1).join(', ')} ו${kinds[kinds.length - 1]}, כל אחד עם עולם משלו`
+    : 'כל מרחב עם עולם משלו';
   const week = data.week.slice(0, 5);
   const nothingYet = !data.spaces.length && !data.items.length && !kids.length;
 
@@ -206,6 +249,31 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
       {/* Enrollments the team opened for the client, and added sessions to approve, to finish here. */}
       <ToComplete
         items={toComplete}
+        // Their directory profile: to complete, or sent back by the school with a note.
+        tasks={
+          expert?.canEdit && expert.state === 'returned'
+            ? [
+                {
+                  id: 'expert-returned',
+                  title: 'השינויים בפרופיל שלכם במאגר הוחזרו לתיקון',
+                  sub: 'בית הספר עבר על השינויים וביקש לתקן משהו לפני שהם עולים לאתר.',
+                  note: expert.note ?? null,
+                  href: '/expert?tab=profile',
+                  action: 'לתיקון',
+                },
+              ]
+            : expert?.canEdit && expert.needsSetup && expert.state !== 'pending'
+              ? [
+                  {
+                    id: 'expert-setup',
+                    title: 'הפרופיל שלכם במאגר המדריכות מחכה להשלמה',
+                    sub: 'נשאר להוסיף קצת עליכם, תחומי עיסוק וגילאים, ולשלוח לאישור. אחרי האישור הפרופיל עולה לאתר.',
+                    href: '/expert',
+                    action: 'להשלמת הפרופיל',
+                  },
+                ]
+              : []
+        }
         // Arriving from a product's enrollment link (logged in, or just
         // logged in): that enrollment opens here, at its next step.
         openId={searchParams?.open}
@@ -221,8 +289,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
       />
 
       {data.spaces.length > 0 && (
-        <section aria-label="ההורות שלי" className="flex flex-col gap-3 lg:gap-3.5">
-          <SectionHead title="ההורות שלי" note={myCoaching.length ? 'תוכניות, מועדונים וליווי, כל אחד עם עולם משלו' : 'תוכניות ומועדונים להורים, כל אחד עם עולם משלו'} />
+        <section aria-label="המרחבים שלי" className="flex flex-col gap-3 lg:gap-3.5">
+          <SectionHead title="המרחבים שלי" note={spacesNote} />
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 lg:gap-4">
             {data.spaces.map((s) => (
               <SpaceCard key={s.key} s={s} />

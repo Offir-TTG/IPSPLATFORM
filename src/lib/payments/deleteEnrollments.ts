@@ -8,7 +8,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  * pending one could still be charged by the daily charging. A payment and
  * its schedule point at each other, so they are unlinked first, then both
  * are deleted, then the enrollments (their sessions, intake answers and
- * offers go with them).
+ * offers go with them), then the portal notifications about them.
  *
  * Pass a client that may write these tables (the admin client, or the
  * signed-in admin's). Returns the first error, if any; nothing after a
@@ -29,5 +29,10 @@ export async function deleteEnrollmentsWithCharges(db: SupabaseClient, enrollmen
     if (error) return { error: error.message, deleted: 0 };
   }
   const { data, error } = await db.from('enrollments').delete().in('id', ids).select('id');
+  if (!error) {
+    // Portal notifications about these enrollments (e.g. "approve more
+    // sessions") would now lead nowhere, so they go too. Best effort.
+    await db.from('notifications').delete().in('metadata->>enrollment_id', ids);
+  }
   return { error: error?.message ?? null, deleted: data?.length ?? 0 };
 }

@@ -15,6 +15,7 @@ import { useToast } from '@/components/ui/use-toast';
 import { ListPanel, ListSearch, ListSkeleton, ListState, QuickPills, kitButton } from '@/components/admin/notifications/kit';
 import type { AttentionItem } from '@/lib/messaging/admin';
 import { money, shortDate, useBi } from './shared';
+import { ChargeScheduleDialog } from '@/components/admin/payments/ChargeScheduleDialog';
 
 type Filter = 'all' | 'payment' | 'enrollment' | 'email';
 
@@ -44,6 +45,8 @@ export function AttentionTab({ onChanged }: { onChanged: () => void }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
+  // Charging asks first: which card, and that the client agreed.
+  const [chargeFor, setChargeFor] = useState<AttentionItem | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -71,8 +74,10 @@ export function AttentionTab({ onChanged }: { onChanged: () => void }) {
       toast({ title: done });
       await load();
       onChanged();
+      return true;
     } catch (e) {
       toast({ title: t('common.error', 'Error'), description: (e as Error).message, variant: 'destructive' });
+      return false;
     } finally {
       setBusy(null);
     }
@@ -150,7 +155,7 @@ export function AttentionTab({ onChanged }: { onChanged: () => void }) {
             type="button"
             className={kitButton.secondary}
             disabled={!!busy}
-            onClick={() => act(`charge:${i.key}`, `/api/admin/payments/schedules/${i.scheduleId}/retry`, {}, t('admin.reminders.attention.charged', 'Charge sent. The list updates when it goes through.'))}
+            onClick={() => setChargeFor(i)}
           >
             {busy === `charge:${i.key}` && <Loader2 className="h-4 w-4 animate-spin" />}
             {t('admin.reminders.attention.chargeNow', 'Charge now')}
@@ -248,6 +253,31 @@ export function AttentionTab({ onChanged }: { onChanged: () => void }) {
         )}
         {others.map(row)}
       </ListPanel>
+      <ChargeScheduleDialog
+        target={
+          chargeFor?.scheduleId
+            ? {
+                kind: 'charge',
+                id: chargeFor.scheduleId,
+                amount: chargeFor.amount ?? 0,
+                currency: chargeFor.currency || currency,
+                user_name: chargeFor.client,
+                product_name: chargeFor.product,
+              }
+            : null
+        }
+        onClose={() => setChargeFor(null)}
+        onCharge={async (target, cardId) => {
+          const i = chargeFor;
+          if (!i) return false;
+          return act(
+            `charge:${i.key}`,
+            `/api/admin/payments/schedules/${target.id}/retry`,
+            { payment_method_id: cardId, client_agreed: true },
+            t('admin.reminders.attention.charged', 'Charge sent. The list updates when it goes through.'),
+          );
+        }}
+      />
     </>
   );
 }

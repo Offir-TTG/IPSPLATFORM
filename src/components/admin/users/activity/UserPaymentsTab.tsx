@@ -12,9 +12,10 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { ResponsiveTable } from '@/components/ui/responsive-table';
-import { Loader2 } from 'lucide-react';
+import { CreditCard, Loader2 } from 'lucide-react';
 import { useAdminLanguage } from '@/context/AppContext';
 import { TabPagination } from './TabPagination';
+import { ChargeCardDialog, type ChargeClient } from '@/components/admin/payments/ChargeCardDialog';
 
 interface UpcomingPayment {
   id: string;
@@ -64,7 +65,38 @@ function statusVariant(s: string): 'default' | 'secondary' | 'destructive' | 'ou
 
 const PAGE_SIZE = 20;
 
-export function UserPaymentsTab({ userId }: { userId: string }) {
+/**
+ * The client's Payments section: "Charge a card" on top (the client already
+ * filled in), then what is coming up and what was paid.
+ */
+export function UserPaymentsTab({ userId, client }: { userId: string; client?: ChargeClient | null }) {
+  const { t } = useAdminLanguage();
+  const [chargeOpen, setChargeOpen] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col items-start gap-1.5">
+        <button
+          type="button"
+          onClick={() => setChargeOpen(true)}
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-primary bg-card px-4 font-bold text-primary hover:bg-primary/5"
+        >
+          <CreditCard className="h-4 w-4" aria-hidden />
+          {t('admin.payments.charge.title', 'Charge a card')}
+        </button>
+      </div>
+      <PaymentLists key={refreshKey} userId={userId} />
+      <ChargeCardDialog
+        open={chargeOpen}
+        client={client ?? { id: userId, email: '' }}
+        onClose={() => setChargeOpen(false)}
+        onCharged={() => setRefreshKey((k) => k + 1)}
+      />
+    </div>
+  );
+}
+
+function PaymentLists({ userId }: { userId: string }) {
   const { t, direction } = useAdminLanguage();
   const isRtl = direction === 'rtl';
   const dateLocale = isRtl ? 'he-IL' : undefined;

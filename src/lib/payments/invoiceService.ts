@@ -92,12 +92,15 @@ async function resolvePaymentMethod(
  * @param chargeNow - true lets an admin charge before the due date; otherwise
  *   a schedule that isn't due yet is left alone.
  * @param paymentMethodId - card to use; defaults to the customer's default card.
+ * @param chargedBy - an admin charging by hand after the client agreed: kept
+ *   on the Stripe invoice (who, and when the client agreed).
  */
 export async function createScheduledInvoice(
   scheduleId: string,
   tenantId: string,
   chargeNow: boolean = false,
-  paymentMethodId?: string
+  paymentMethodId?: string,
+  chargedBy?: { adminId: string; agreedAt: string }
 ): Promise<{ invoice_id: string; error?: string }> {
   const supabase = createAdminClient();
   // Set once this call has taken the schedule, so an unexpected error before
@@ -315,6 +318,12 @@ export async function createScheduledInvoice(
 
     if (invoice.status === 'draft') {
       invoice = await stripe.invoices.finalizeInvoice(invoice.id, { auto_advance: false });
+    }
+    if (chargedBy && invoice.status !== 'paid') {
+      // Stripe merges metadata by key, so the invoice keeps its own.
+      await stripe.invoices
+        .update(invoice.id, { metadata: { charged_by: chargedBy.adminId, client_agreed_at: chargedBy.agreedAt } })
+        .catch(() => null);
     }
     if (invoice.status !== 'paid') {
       chargeAttempted = true;

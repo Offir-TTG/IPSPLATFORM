@@ -133,9 +133,9 @@ export function actionPath(actionKey: string | null | undefined, ctx: CaseContex
     case 'assignment':
       return ctx.courseId ? `/courses/${ctx.courseId}` : '/courses';
     case 'coaching':
-      return ctx.childId ? `/children/${ctx.childId}` : ctx.enrollmentId ? `/coaching/${ctx.enrollmentId}` : '/coaching';
+      return ctx.childId ? `/children/${ctx.childId}` : ctx.enrollmentId ? `/coaching/${ctx.enrollmentId}` : '/dashboard';
     case 'offer':
-      return ctx.childId ? `/children/${ctx.childId}` : ctx.enrollmentId ? `/coaching/${ctx.enrollmentId}?tab=package` : '/coaching';
+      return ctx.childId ? `/children/${ctx.childId}` : ctx.enrollmentId ? `/coaching/${ctx.enrollmentId}?tab=package` : '/dashboard';
     case 'intake':
       return ctx.childId ? `/children/${ctx.childId}` : '/children';
     case 'enroll':

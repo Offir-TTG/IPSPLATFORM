@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createScheduledInvoice } from '@/lib/payments/invoiceService';
+import { logAuditEvent } from '@/lib/audit/logger';
 
 export async function POST(
   request: NextRequest,
@@ -20,7 +21,7 @@ export async function POST(
 
     // Get optional payment method ID from request body
     const body = await request.json().catch(() => ({}));
-    const { payment_method_id } = body;
+    const { payment_method_id, client_agreed } = body as { payment_method_id?: string; client_agreed?: boolean };
 
     // Verify admin authentication
     const { data: { user } } = await supabase.auth.getUser();
@@ -37,6 +38,11 @@ export async function POST(
 
     if (!userData || !['admin', 'super_admin'].includes(userData.role)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    // Charging by hand needs the client's OK (by phone or in person).
+    if (client_agreed !== true) {
+      return NextResponse.json({ error: 'Tick that the client agreed to this charge.' }, { status: 400 });
     }
 
     // Verify schedule exists and belongs to tenant
@@ -63,12 +69,31 @@ export async function POST(
       payment_method_id ? `using payment method: ${payment_method_id}` : 'using default payment method');
 
     // Create invoice and charge immediately (chargeNow = true, optionally with specific payment method)
-    const result = await createScheduledInvoice(scheduleId, userData.tenant_id, true, payment_method_id);
+    const agreedAt = new Date().toISOString();
+    const result = await createScheduledInvoice(scheduleId, userData.tenant_id, true, payment_method_id, { adminId: user.id, agreedAt });
 
     if (result.error) {
       console.error(`[Admin Charge Now] Error:`, result.error);
       return NextResponse.json({ error: result.error }, { status: 400 });
     }
+
+
+    await logAuditEvent({
+      tenantId: userData.tenant_id,
+      userId: user.id,
+      userEmail: user.email || 'unknown',
+      action: 'payment.charged_now',
+      details: {
+        resourceType: 'payment_schedule',
+        resourceId: scheduleId,
+        amount: schedule.amount,
+        currency: schedule.currency,
+        paymentMethodId: payment_method_id ?? 'default',
+        clientAgreed: true,
+        clientAgreedAt: agreedAt,
+        invoiceId: result.invoice_id,
+      },
+    });
 
     console.log(`[Admin Charge Now] Invoice ${result.invoice_id} created and charged successfully`);
 

@@ -8,6 +8,8 @@ import { EmbeddedWizard, EnrollInline } from './EnrollInline';
 type Item = { id: string; title: string; url: string; canCancel?: boolean };
 /** Added coaching sessions the team offered, waiting for the client's approval. */
 export type Approval = { offerId: string; title: string; sub: string; href: string; sessions: number };
+/** Something else waiting for the client, with one button (their directory profile). */
+export type Task = { id: string; title: string; sub: string; note?: string | null; href: string; action: string };
 
 /**
  * "להשלמה": enrollments the team opened for the client that aren't finished,
@@ -15,7 +17,7 @@ export type Approval = { offerId: string; title: string; sub: string; href: stri
  * card; an enrollment opens the signup steps right under it, an approval is
  * answered on the card (nothing is charged on approval).
  */
-export function ToComplete({ items, approvals = [], openId }: { items: Item[]; approvals?: Approval[]; openId?: string }) {
+export function ToComplete({ items, approvals = [], tasks = [], openId }: { items: Item[]; approvals?: Approval[]; tasks?: Task[]; openId?: string }) {
   const [open, setOpen] = useState<Record<string, string>>({});
   // The enrollment the client just came for (a product link, or logging in
   // from an enrollment) is shown first and scrolled into view, waiting for
@@ -34,16 +36,19 @@ export function ToComplete({ items, approvals = [], openId }: { items: Item[]; a
       window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
     }
   }, [target]);
-  if (!items.length && !approvals.length) return null;
+  if (!items.length && !approvals.length && !tasks.length) return null;
 
   return (
     <section aria-label="להשלמה" className="flex flex-col gap-3 lg:gap-3.5">
       <div className="flex justify-between items-baseline gap-3">
         <h2 className="m-0 text-[#221a2e] font-rubik font-semibold text-[19px] lg:text-[22px]">להשלמה</h2>
         <span className="hidden lg:inline text-[#73698a] text-sm">
-          {approvals.length && !items.length ? 'מחכה לאישור שלך' : 'הרשמות ואישורים שמחכים לך'}
+          {items.length ? 'הרשמות ואישורים שמחכים לך' : approvals.length ? 'מחכה לאישור שלך' : 'דברים שמחכים לך'}
         </span>
       </div>
+      {tasks.map((t) => (
+        <TaskCard key={t.id} t={t} />
+      ))}
       {approvals.map((a) => (
         <ApprovalCard key={a.offerId} a={a} />
       ))}
@@ -135,6 +140,22 @@ function CancelEnrollment({ id }: { id: string }) {
         </button>
       </div>
     </div>
+  );
+}
+
+/** The same amber card, with one button to where the task is done. */
+function TaskCard({ t }: { t: Task }) {
+  return (
+    <section className="rounded-[18px] border border-amber-200 bg-amber-50 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center gap-3">
+      <div className="flex-1 min-w-0">
+        <b className="block text-[15px] text-amber-950">{t.title}</b>
+        <span className="text-sm text-amber-950/80">{t.sub}</span>
+        {t.note && <span className="block mt-1.5 rounded-xl bg-white/70 px-3 py-2 text-sm text-amber-950">”{t.note}“</span>}
+      </div>
+      <Link href={t.href} className="shrink-0 self-start sm:self-center no-underline text-white font-semibold text-sm px-[18px] py-2.5 rounded-xl bg-[#5b3a8e] hover:bg-[#4a2f75]">
+        {t.action}
+      </Link>
+    </section>
   );
 }
 

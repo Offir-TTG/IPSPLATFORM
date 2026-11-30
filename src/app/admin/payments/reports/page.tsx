@@ -367,6 +367,8 @@ function RevenueReport({ t, isRtl, dateRange, language }: { t: TranslationFuncti
       'installment': t('admin.payments.paymentType.installment', 'Installment'),
       'subscription': t('admin.payments.paymentType.subscription', 'Subscription'),
       'unknown': t('admin.payments.paymentType.unknown', 'Unknown'),
+      'card_charge': t('admin.payments.paymentType.card_charge', 'Card charge'),
+      'manual': t('admin.payments.paymentType.manual', 'Off-schedule payment'),
     };
     return typeMap[type] || type;
   };
@@ -1304,6 +1306,8 @@ function ProductPerformanceReport({ t, isRtl }: { t: TranslationFunction; isRtl:
       'installments': t('admin.payments.plans.types.installments', 'Installments'),
       'subscription': t('admin.payments.plans.types.subscription', 'Subscription'),
       'unknown': t('admin.payments.paymentType.unknown', 'Unknown'),
+      'card_charge': t('admin.payments.paymentType.card_charge', 'Card charge'),
+      'manual': t('admin.payments.paymentType.manual', 'Off-schedule payment'),
     };
     return planMap[planType] || planType;
   };

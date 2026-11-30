@@ -423,7 +423,24 @@ export function UserDrawer({
                     </AccordionTrigger>
                     <AccordionContent className={sectionBodyClass}>
                       {/* While the drawer closes the user is already cleared: nothing loads for "null". */}
-                      {userId && <Section userId={userId} />}
+                      {userId &&
+                        (key === 'payments' ? (
+                          <UserPaymentsTab
+                            userId={userId}
+                            client={
+                              (summary?.user ?? preview)
+                                ? {
+                                    id: userId,
+                                    email: (summary?.user ?? preview)?.email ?? '',
+                                    first_name: (summary?.user ?? preview)?.first_name ?? null,
+                                    last_name: (summary?.user ?? preview)?.last_name ?? null,
+                                  }
+                                : null
+                            }
+                          />
+                        ) : (
+                          <Section userId={userId} />
+                        ))}
                     </AccordionContent>
                   </AccordionItem>
                 ))}

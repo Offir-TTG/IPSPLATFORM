@@ -1,0 +1,40 @@
+-- Admin charging a client's saved card: the card choice and "the client agreed" tick
+-- on Charge Now / Retry, and the new "Charge a card" window. In he + en. Adds only
+-- missing keys; safe to rerun.
+INSERT INTO translations (tenant_id, language_code, translation_key, translation_value, context, created_at, updated_at)
+SELECT NULL, v.lang, v.key, v.value, 'admin', NOW(), NOW() FROM (VALUES
+  ('en', 'admin.payments.charge.title', 'Charge a card'), ('he', 'admin.payments.charge.title', 'חיוב כרטיס'),
+  ('en', 'admin.payments.charge.description', 'Charge an amount to a client''s saved card, after the client agreed.'), ('he', 'admin.payments.charge.description', 'חיוב סכום בכרטיס השמור של לקוח, אחרי שהלקוח הסכים.'),
+  ('en', 'admin.payments.charge.cardLabel', 'Charge this card'), ('he', 'admin.payments.charge.cardLabel', 'לחייב את הכרטיס הזה'),
+  ('en', 'admin.payments.charge.loadingCards', 'Loading the saved cards…'), ('he', 'admin.payments.charge.loadingCards', 'טוען את הכרטיסים השמורים…'),
+  ('en', 'admin.payments.charge.cardsFailed', 'The saved cards couldn''t be loaded. Close this window and try again.'), ('he', 'admin.payments.charge.cardsFailed', 'לא הצלחנו לטעון את הכרטיסים השמורים. סגרו את החלון ונסו שוב.'),
+  ('en', 'admin.payments.charge.noCards', '{name} has no saved card yet.'), ('he', 'admin.payments.charge.noCards', 'ל{name} עדיין אין כרטיס שמור.'),
+  ('en', 'admin.payments.charge.expires', 'Expires {date}'), ('he', 'admin.payments.charge.expires', 'בתוקף עד {date}'),
+  ('en', 'admin.payments.charge.defaultCard', 'Default card'), ('he', 'admin.payments.charge.defaultCard', 'כרטיס ברירת מחדל'),
+  ('en', 'admin.payments.charge.agreed', '{name} agreed to this charge'), ('he', 'admin.payments.charge.agreed', '{name} הסכים/ה לחיוב הזה'),
+  ('en', 'admin.payments.charge.agreedHint', 'By phone or in person. Your name and the time are saved with the payment.'), ('he', 'admin.payments.charge.agreedHint', 'בטלפון או פנים אל פנים. השם שלך והשעה נשמרים עם התשלום.'),
+  ('en', 'admin.payments.charge.agreeFirst', 'Tick this once the client has agreed.'), ('he', 'admin.payments.charge.agreeFirst', 'סמנו כאן אחרי שהלקוח הסכים.'),
+  ('en', 'admin.payments.charge.theClient', 'The client'), ('he', 'admin.payments.charge.theClient', 'הלקוח'),
+  ('en', 'admin.payments.charge.scheduleLine', 'Payment {n} of {product} · {name}'), ('he', 'admin.payments.charge.scheduleLine', 'תשלום {n} של {product} · {name}'),
+  ('en', 'admin.payments.charge.productLine', '{product} · {name}'), ('he', 'admin.payments.charge.productLine', '{product} · {name}'),
+  ('en', 'admin.payments.charge.chargeButton', 'Charge {amount}'), ('he', 'admin.payments.charge.chargeButton', 'לחייב {amount}'),
+  ('en', 'admin.payments.charge.chargeEmpty', 'Charge'), ('he', 'admin.payments.charge.chargeEmpty', 'לחייב'),
+  ('en', 'admin.payments.charge.retryButton', 'Try again: {amount}'), ('he', 'admin.payments.charge.retryButton', 'לנסות שוב: {amount}'),
+  ('en', 'admin.payments.charge.client', 'Client'), ('he', 'admin.payments.charge.client', 'לקוח'),
+  ('en', 'admin.payments.charge.otherClient', 'Choose another client'), ('he', 'admin.payments.charge.otherClient', 'בחירת לקוח אחר'),
+  ('en', 'admin.payments.charge.clientSearch', 'Search by email (at least 3 letters)…'), ('he', 'admin.payments.charge.clientSearch', 'חיפוש לפי אימייל (לפחות 3 אותיות)…'),
+  ('en', 'admin.payments.charge.amount', 'Amount'), ('he', 'admin.payments.charge.amount', 'סכום'),
+  ('en', 'admin.payments.charge.what', 'What is it for'), ('he', 'admin.payments.charge.what', 'עבור מה החיוב'),
+  ('en', 'admin.payments.charge.whatPlaceholder', 'e.g. Extra coaching session, 24 Nov'), ('he', 'admin.payments.charge.whatPlaceholder', 'למשל: מפגש ליווי נוסף, 24 בנובמבר'),
+  ('en', 'admin.payments.charge.whatHint', 'The client sees this on the card receipt.'), ('he', 'admin.payments.charge.whatHint', 'הלקוח רואה את זה בקבלה על החיוב.'),
+  ('en', 'admin.payments.charge.enrollment', 'Count it toward an enrollment'), ('he', 'admin.payments.charge.enrollment', 'לשייך להרשמה'),
+  ('en', 'admin.payments.charge.optional', '(optional)'), ('he', 'admin.payments.charge.optional', '(לא חובה)'),
+  ('en', 'admin.payments.charge.notLinked', 'Not linked to an enrollment'), ('he', 'admin.payments.charge.notLinked', 'בלי שיוך להרשמה'),
+  ('en', 'admin.payments.charge.enrollmentOption', '{product} · {paid} of {total} paid'), ('he', 'admin.payments.charge.enrollmentOption', '{product} · שולמו {paid} מתוך {total}'),
+  ('en', 'admin.payments.charge.needClient', 'Choose the client.'), ('he', 'admin.payments.charge.needClient', 'בחרו את הלקוח.'),
+  ('en', 'admin.payments.charge.needCard', 'There is no saved card to charge.'), ('he', 'admin.payments.charge.needCard', 'אין כרטיס שמור לחיוב.'),
+  ('en', 'admin.payments.charge.needAmount', 'Type an amount above zero.'), ('he', 'admin.payments.charge.needAmount', 'הקלידו סכום גדול מאפס.'),
+  ('en', 'admin.payments.charge.needWhat', 'Say what the charge is for.'), ('he', 'admin.payments.charge.needWhat', 'כתבו עבור מה החיוב.'),
+  ('en', 'admin.payments.charge.charged', 'Charged {amount} to {card}.'), ('he', 'admin.payments.charge.charged', 'חויבו {amount} בכרטיס {card}.'),
+  ('en', 'admin.payments.charge.failedTitle', 'The card was not charged'), ('he', 'admin.payments.charge.failedTitle', 'הכרטיס לא חויב')
+) AS v(lang, key, value) WHERE NOT EXISTS (SELECT 1 FROM translations t WHERE t.translation_key = v.key AND t.language_code = v.lang AND t.tenant_id IS NULL);

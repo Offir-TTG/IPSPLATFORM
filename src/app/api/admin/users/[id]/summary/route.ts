@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { createAdminClient, createClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,6 +43,17 @@ export async function GET(
     if (!data || !data.user) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
+
+    // get_user_summary counts only payments tied to an enrollment. Money taken
+    // with no enrollment ("Charge a card", an off-schedule payment) is added here.
+    const { data: loose } = await createAdminClient()
+      .from('payments')
+      .select('amount, refunded_amount')
+      .eq('user_id', params.id)
+      .is('enrollment_id', null)
+      .in('status', ['paid', 'partially_refunded']);
+    const looseSpend = (loose ?? []).reduce((sum: number, p: any) => sum + Number(p.amount || 0) - Number(p.refunded_amount || 0), 0);
+    if (looseSpend) data.lifetime_spend = Math.round((Number(data.lifetime_spend || 0) + looseSpend) * 100) / 100;
 
     return NextResponse.json(data);
   } catch (error) {

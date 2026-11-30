@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
+import { loadUnlinkedPaid, unlinkedTitle } from '@/lib/payments/unlinkedPayments';
 
 export const dynamic = 'force-dynamic';
 
@@ -133,7 +134,7 @@ export async function GET(request: NextRequest) {
         .lt('starts_at', dayEnd.toISOString())
         .order('starts_at'),
       db.from('payments')
-        .select('id, amount, paid_at, user_id, enrollment_id, status')
+        .select('id, amount, paid_at, user_id, enrollment_id, status, metadata')
         .eq('tenant_id', tenantId)
         .not('paid_at', 'is', null)
         .order('paid_at', { ascending: false })
@@ -148,10 +149,14 @@ export async function GET(request: NextRequest) {
     const productById = new Map(products.map((p) => [p.id, p]));
 
     // ── Money ─────────────────────────────────────────────────────────
+    // Planned payments paid, plus money taken with no plan behind it (a card
+    // charged from "Charge a card", an off-schedule payment with no enrollment).
+    const unlinkedPaid = (await loadUnlinkedPaid(db, tenantId, { from: lastMonthStart })).filter((p) => p.status !== 'refunded');
     const paidBetween = (from: Date, to: Date) =>
       schedules
         .filter((s) => s.status === 'paid' && s.paid_date && new Date(s.paid_date) >= from && new Date(s.paid_date) < to)
-        .reduce((sum, s) => sum + num(s.amount), 0);
+        .reduce((sum, s) => sum + num(s.amount), 0) +
+      unlinkedPaid.filter((p) => new Date(p.at) >= from && new Date(p.at) < to).reduce((sum, p) => sum + p.amount, 0);
     const collectedThisMonth = paidBetween(monthStart, nextMonthStart);
     const collectedLastMonth = paidBetween(lastMonthStart, monthStart);
 
@@ -368,7 +373,7 @@ export async function GET(request: NextRequest) {
             at: p.paid_at as string,
             who: nameOf(p.user_id ?? enr?.user_id),
             amount: num(p.amount),
-            what: enr ? productById.get(enr.product_id)?.title ?? '' : '',
+            what: enr ? productById.get(enr.product_id)?.title ?? '' : unlinkedTitle(p.metadata, ''),
           };
         }),
       ...recentlyEnrolled.map((e) => ({

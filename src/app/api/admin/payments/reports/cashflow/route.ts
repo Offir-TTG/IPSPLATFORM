@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { loadUnlinkedPaid } from '@/lib/payments/unlinkedPayments';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,6 +41,14 @@ export async function GET(request: NextRequest) {
     const expectedGross = currentMonthSchedules?.reduce((sum, s) => sum + parseFloat(s.amount.toString()), 0) || 0;
     const receivedGross = currentMonthSchedules?.filter(s => s.status === 'paid').reduce((sum, s) => sum + parseFloat(s.amount.toString()), 0) || 0;
 
+    // Plus money taken this month with no plan behind it ("Charge a card", an
+    // off-schedule payment with no enrollment); its refunds are counted below.
+    const unlinkedThisMonth = await loadUnlinkedPaid(supabase, tenantId, {
+      from: currentMonth,
+      to: new Date(now.getFullYear(), now.getMonth() + 1, 1),
+    });
+    const receivedWithUnlinked = receivedGross + unlinkedThisMonth.reduce((sum, p) => sum + p.amount, 0);
+
     // Calculate actual pending (schedules not yet paid)
     const pendingAmount = currentMonthSchedules?.filter(s => ['pending', 'overdue', 'failed'].includes(s.status)).reduce((sum, s) => sum + parseFloat(s.amount.toString()), 0) || 0;
 
@@ -56,7 +65,7 @@ export async function GET(request: NextRequest) {
       return sum + refunded;
     }, 0) || 0;
 
-    const received = receivedGross - refundsThisMonth;
+    const received = receivedWithUnlinked - refundsThisMonth;
     // Expected = What we're still expecting to receive = Pending schedules
     const expectedThisMonth = pendingAmount;
 
