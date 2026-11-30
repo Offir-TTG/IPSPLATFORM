@@ -46,7 +46,7 @@ export async function GET(
     }
 
     // Get payment details - pass the authenticated supabase client
-    const paymentDetails = await getEnrollmentPaymentDetails(params.id, userData.tenant_id, supabase);
+    const paymentDetails = await getEnrollmentPaymentDetails(params.id, userData.tenant_id, supabase, { createMissing: false });
 
     // DEBUG: Log if any schedules have refund data
     if (paymentDetails.schedules) {

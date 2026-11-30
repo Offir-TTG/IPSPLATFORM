@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
+import { appliedEnrollmentTags } from '@/lib/payments/enrollmentTags';
 
 export const dynamic = 'force-dynamic';
 
@@ -132,6 +133,7 @@ export async function GET(request: NextRequest) {
         currency,
         status,
         payment_status,
+        payment_metadata,
         enrolled_at,
         created_at,
         updated_at,
@@ -322,7 +324,8 @@ function details(r: any, product: any, list: any[], ownTags: string[] | undefine
     })),
     next_charge: nextOwed ? { date: nextOwed.scheduled_date, amount: Number(nextOwed.amount ?? 0) } : membershipNext,
     still_owed: kind === 'subscription' || kind === 'per_session' ? 0 : Math.max(0, Number(r.total_amount ?? 0) - Number(r.paid_amount ?? 0)),
-    tags: ownTags && ownTags.length ? ownTags : fromProduct,
+    // Tags apply only once the client completed the enrollment.
+    tags: appliedEnrollmentTags(r, ownTags && ownTags.length ? ownTags : fromProduct),
   };
 }
 

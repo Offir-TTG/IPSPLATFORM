@@ -29,6 +29,7 @@ export function EnrollInline({
   attachPlanId,
   accent,
   onStart,
+  onCancel,
   autoContinue = false,
 }: {
   enrollmentUrl: string | null;
@@ -43,6 +44,8 @@ export function EnrollInline({
   attachPlanId?: string | null;
   accent: string;
   onStart: (wizardUrl: string) => void;
+  /** When given, a "ביטול ההרשמה" button beside the main one (a logged-in client's open enrollment). */
+  onCancel?: () => void;
   autoContinue?: boolean;
 }) {
   const router = useRouter();
@@ -151,9 +154,16 @@ export function EnrollInline({
       </div>
       {(state === 'ready' || state === 'busy' || state === 'error') && (
         <div className="flex flex-col items-start sm:items-end gap-1 shrink-0">
-          <button type="button" disabled={state === 'busy'} onClick={accept} className="border-0 text-white font-semibold text-sm px-[18px] py-2.5 rounded-xl disabled:opacity-60" style={{ background: accent }}>
-            {state === 'busy' ? 'ממשיכים…' : 'אישור והמשך לתשלום'}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={state === 'busy'} onClick={accept} className="border-0 text-white font-semibold text-sm px-[18px] py-2.5 rounded-xl disabled:opacity-60" style={{ background: accent }}>
+              {state === 'busy' ? 'ממשיכים…' : 'אישור והמשך לתשלום'}
+            </button>
+            {onCancel && (
+              <button type="button" disabled={state === 'busy'} onClick={onCancel} className="font-semibold text-sm px-4 py-2.5 rounded-xl border border-amber-300 bg-white text-amber-950 disabled:opacity-60">
+                ביטול ההרשמה
+              </button>
+            )}
+          </div>
           <span className="text-[11.5px] text-amber-950/60">באישור מסכימים לתנאים ולהגבלות</span>
         </div>
       )}

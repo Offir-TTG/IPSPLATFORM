@@ -19,6 +19,8 @@ export type Task = { id: string; title: string; sub: string; note?: string | nul
  */
 export function ToComplete({ items, approvals = [], tasks = [], openId }: { items: Item[]; approvals?: Approval[]; tasks?: Task[]; openId?: string }) {
   const [open, setOpen] = useState<Record<string, string>>({});
+  // The enrollment whose "cancel?" box is showing.
+  const [cancelling, setCancelling] = useState<string | null>(null);
   // The enrollment the client just came for (a product link, or logging in
   // from an enrollment) is shown first and scrolled into view, waiting for
   // the client to press its button.
@@ -62,8 +64,9 @@ export function ToComplete({ items, approvals = [], tasks = [], openId }: { item
                 enrollmentUrl={it.url}
                 accent="#5b3a8e"
                 onStart={(wizardUrl) => setOpen((o) => ({ ...o, [it.id]: wizardUrl }))}
+                onCancel={it.canCancel ? () => setCancelling(it.id) : undefined}
               />
-              {it.canCancel && <CancelEnrollment id={it.id} />}
+              {it.canCancel && cancelling === it.id && <CancelEnrollment id={it.id} onClose={() => setCancelling(null)} />}
             </>
           )}
         </div>
@@ -73,13 +76,12 @@ export function ToComplete({ items, approvals = [], tasks = [], openId }: { item
 }
 
 /**
- * "Not for me": a quiet link under the card, then an inline confirm with an
- * optional reason. The enrollment goes back to the school's team (nothing
+ * "Not for me": the card's "ביטול ההרשמה" button opens this inline confirm,
+ * with an optional reason. The enrollment goes back to the school's team (nothing
  * is charged); only for an open enrollment with nothing paid.
  */
-function CancelEnrollment({ id }: { id: string }) {
+function CancelEnrollment({ id, onClose }: { id: string; onClose: () => void }) {
   const router = useRouter();
-  const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -104,14 +106,6 @@ function CancelEnrollment({ id }: { id: string }) {
     );
   };
 
-  if (!asking) {
-    return (
-      <button type="button" onClick={() => setAsking(true)} className="self-start -mt-1 px-1 text-[13px] text-[#73698a] underline-offset-2 hover:underline hover:text-[#4a4060]">
-        ביטול ההרשמה
-      </button>
-    );
-  }
-
   return (
     <div className="rounded-[14px] border border-[#e9e3f1] bg-white px-4 py-3 flex flex-col gap-2.5">
       <b className="text-[14.5px] text-[#221a2e]">לבטל את ההרשמה?</b>
@@ -135,7 +129,7 @@ function CancelEnrollment({ id }: { id: string }) {
         <button type="button" disabled={busy} onClick={cancel} className="font-semibold text-sm px-4 py-2.5 rounded-xl border border-[#e7c3bf] bg-white text-[#b3392f] disabled:opacity-60">
           {busy ? 'מבטלים…' : 'כן, לבטל את ההרשמה'}
         </button>
-        <button type="button" disabled={busy} onClick={() => { setAsking(false); setError(null); }} className="font-semibold text-sm px-4 py-2.5 rounded-xl border-0 bg-transparent text-[#5b3a8e]">
+        <button type="button" disabled={busy} onClick={onClose} className="font-semibold text-sm px-4 py-2.5 rounded-xl border-0 bg-transparent text-[#5b3a8e]">
           לא, להשאיר
         </button>
       </div>

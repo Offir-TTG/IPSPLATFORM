@@ -369,7 +369,9 @@ export async function processEnrollment(
 export async function getEnrollmentPaymentDetails(
   enrollment_id: string,
   tenant_id: string,
-  supabaseClient?: any // Optional admin client for unauthenticated access
+  supabaseClient?: any, // Optional admin client for unauthenticated access
+  /** Create the payment plan when there is none. Only the client's payment step does; a view (the admin's drawer) never does. */
+  options: { createMissing?: boolean } = {}
 ): Promise<{
   enrollment: any;
   product: Product;
@@ -524,8 +526,17 @@ export async function getEnrollmentPaymentDetails(
     .eq('tenant_id', tenant_id)
     .order('payment_number', { ascending: true });
 
-  // If no schedules exist and enrollment requires payment, generate them on-demand
-  if ((!schedules || schedules.length === 0) && enrollment.total_amount > 0 && !enrollment.payment_waived) {
+  // If no schedules exist and enrollment requires payment, generate them
+  // on demand: only when the client reaches the payment step, and never for a
+  // cancelled or completed enrollment. Just looking at an enrollment (the
+  // admin's drawer) must not create payments that are then shown as owed.
+  if (
+    options.createMissing !== false &&
+    (!schedules || schedules.length === 0) &&
+    enrollment.total_amount > 0 &&
+    !enrollment.payment_waived &&
+    !['cancelled', 'completed'].includes(enrollment.status)
+  ) {
     try {
       const { generatePaymentSchedules } = await import('./paymentEngine');
 
@@ -772,6 +783,8 @@ export async function cancelEnrollment(
         cancelled_at: now,
         cancelled_by: admin_id,
         cancellation_reason: reason,
+        // Whether it was completed before (its CRM tags apply only then).
+        status_before_cancel: enrollment.status,
         refund_requested: requestedCents / 100,
         ...(extra_metadata ?? {}),
       },

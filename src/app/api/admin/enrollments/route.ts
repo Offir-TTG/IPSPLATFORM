@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { randomUUID } from 'crypto';
+import { appliedEnrollmentTags } from '@/lib/payments/enrollmentTags';
 import { generatePaymentSchedules } from '@/lib/payments/paymentEngine';
 import { attachPendingChild, markRequestHandled, prepareCoaching } from '@/lib/family/coachingEnrollment';
 import { hasWorkingLink, isUniqueViolation, startOrContinue, type StartOrContinue } from '@/lib/payments/openEnrollment';
@@ -208,12 +209,13 @@ export async function GET(request: NextRequest) {
         user_email: userEmail,
         product_id: enrollment.product_id,
         product_name: productName,
-        crm_tag_slugs: (() => {
+        // Tags apply only once the client completed the enrollment.
+        crm_tag_slugs: appliedEnrollmentTags(enrollment, (() => {
           const own = enrollmentTags.get(enrollment.id);
           if (own && own.length) return own;
           const fromProduct = enrollment.product?.crm_tag_slugs;
           return Array.isArray(fromProduct) ? (fromProduct as string[]) : [];
-        })(),
+        })()),
         product_type: enrollment.product?.type || 'N/A',
         payment_plan_id: enrollment.payment_plan_id || '',
         payment_plan_key: paymentPlanKey,
