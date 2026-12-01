@@ -207,6 +207,39 @@ const asList = (value?: string | string[]) =>
  * fails on its side. Returns the provider's message id on success.
  */
 export async function sendEmail(options: SendEmailOptions): Promise<EmailResult> {
+  const result = await deliverEmail(options);
+  if (result.success) await reportToCrm(options, result.messageId);
+  return result;
+}
+
+/**
+ * Tells IParentingSchool's CRM about a sent email, so it shows on the
+ * contact's Emails list there (labelled IPSPlatform). The CRM skips people
+ * who aren't contacts and staff. Never fails the send: errors are logged and
+ * the call gives up after a few seconds.
+ */
+async function reportToCrm(options: SendEmailOptions, messageId: string | undefined): Promise<void> {
+  const baseUrl = process.env.NEXT_PUBLIC_IPARENTING_URL;
+  const secret = process.env.CRM_LOOKUP_SECRET;
+  if (!baseUrl || !secret) return;
+  if (messageId?.startsWith('dev-')) return;
+  const to = (Array.isArray(options.to) ? options.to : [options.to]).filter(Boolean);
+  if (to.length === 0) return;
+  try {
+    const res = await fetch(`${baseUrl.replace(/\/$/, '')}/api/admin/crm/emails`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` },
+      body: JSON.stringify({ to, subject: options.subject, messageId: messageId ?? null }),
+      signal: AbortSignal.timeout(4000),
+      cache: 'no-store',
+    });
+    if (!res.ok) console.warn('[Email] CRM did not record the email:', res.status);
+  } catch (error) {
+    console.warn('[Email] Could not report the email to the CRM:', error instanceof Error ? error.message : error);
+  }
+}
+
+async function deliverEmail(options: SendEmailOptions): Promise<EmailResult> {
   try {
     // Universal deliverability gate. Every email path — queue cron,
     // direct transactional (verification, password reset), admin

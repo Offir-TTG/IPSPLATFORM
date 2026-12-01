@@ -104,12 +104,17 @@ export async function POST(request: NextRequest) {
     }
 
     const event = JSON.parse(body) as ResendEvent;
+    // Suppressed: Resend refused to send because the address is on its
+    // block list (an earlier hard bounce or complaint), so it is treated
+    // as a hard bounce.
     const kind =
       event.type === 'email.bounced'
         ? bounceClassFromResendEvent(event.data?.bounce?.type)
-        : event.type === 'email.complained'
-          ? 'complaint'
-          : null;
+        : event.type === 'email.suppressed'
+          ? 'hard'
+          : event.type === 'email.complained'
+            ? 'complaint'
+            : null;
 
     if (kind) {
       const to = Array.isArray(event.data?.to) ? event.data?.to[0] : event.data?.to;
@@ -119,7 +124,9 @@ export async function POST(request: NextRequest) {
         emailId: event.data?.email_id ?? null,
         to: typeof to === 'string' ? to : null,
         kind,
-        reason: event.data?.bounce?.message ?? (kind === 'complaint' ? 'Marked as spam' : 'Bounced'),
+        reason:
+          event.data?.bounce?.message ??
+          (kind === 'complaint' ? 'Marked as spam' : event.type === 'email.suppressed' ? 'On the Resend block list' : 'Bounced'),
       });
     }
 
