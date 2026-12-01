@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { createAdminClient } from '@/lib/supabase/server';
+import { STRIPE_KEY_FIELDS, stripeKeyMismatch, type StripeMode } from './stripe-keys';
 
 /**
  * The one place integration settings (Stripe, Zoom, DocuSign, Daily, ...) are
@@ -80,9 +81,47 @@ export function decryptCredentials(credentials: Record<string, any> | null | und
   return out;
 }
 
+/**
+ * Stripe keeps two sets of keys on one card: Production (`live_…`, real
+ * money) and Test (`test_…`, the sandbox). The live portal (Vercel
+ * production) always uses Production; uat previews and a developer's
+ * computer always use Test. STRIPE_MODE=live|test overrides this, for
+ * exceptions only; it is never shown on screen.
+ */
+export { STRIPE_KEY_FIELDS, stripeKeyMismatch, type StripeMode };
+
+export function stripeMode(): StripeMode {
+  const forced = process.env.STRIPE_MODE?.trim().toLowerCase();
+  if (forced === 'live' || forced === 'test') return forced;
+  return process.env.VERCEL_ENV === 'production' ? 'live' : 'test';
+}
+
+/**
+ * One mode's keys under their usual names. The keys saved before the card
+ * had two tabs were sandbox keys, so Test falls back to them; Production
+ * never does, and stays empty until live keys are saved.
+ */
+export function stripeKeysFor(credentials: Record<string, any> | null | undefined, mode: StripeMode): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const field of STRIPE_KEY_FIELDS) {
+    const own = credentials?.[`${mode}_${field}`];
+    const legacy = credentials?.[field];
+    out[field] = typeof own === 'string' && own
+      ? own
+      : mode === 'test' && typeof legacy === 'string' ? legacy : '';
+  }
+  return out;
+}
+
+/** The Stripe row with this environment's keys under the usual names. */
+function withActiveStripeKeys(row: IntegrationRow): IntegrationRow {
+  if (row.integration_key !== 'stripe') return row;
+  return { ...row, credentials: { ...row.credentials, ...stripeKeysFor(row.credentials, stripeMode()) } };
+}
+
 /** Names that hold identifiers rather than secrets, shown in full to the admin. */
 const NOT_SECRET = new Set([
-  'publishable_key', 'client_id', 'account_id', 'integration_key', 'user_id', 'oauth_base_path',
+  'publishable_key', 'live_publishable_key', 'test_publishable_key', 'client_id', 'account_id', 'integration_key', 'user_id', 'oauth_base_path',
   'base_path', 'base_url', 'api_url', 'domain', 'from_email', 'from_name', 'sdk_key', 'region', 'mode',
   // SMTP: the server, its port and security, and the login name (the password stays secret).
   'host', 'port', 'security', 'username',
@@ -134,11 +173,15 @@ type Result<T> = { data: T; error: { message: string } | null };
  * One tenant's integration, secrets decrypted. Same `{ data, error }` shape as
  * a Supabase `.single()` call: a missing integration is an error.
  * `tenantId: null` reads the platform-wide row.
+ *
+ * Stripe comes back with this environment's keys (Production or Test) under
+ * `secret_key`, `publishable_key` and `webhook_secret`. `asSaved` returns the
+ * row exactly as saved, for the admin screen that edits both tabs.
  */
 export async function loadIntegration(
   tenantId: string | null,
   integrationKey: string,
-  options: { enabledOnly?: boolean } = {},
+  options: { enabledOnly?: boolean; asSaved?: boolean } = {},
 ): Promise<Result<IntegrationRow | null>> {
   const supabase = createAdminClient();
   let query = supabase.from('integrations').select('*').eq('integration_key', integrationKey);
@@ -148,7 +191,8 @@ export async function loadIntegration(
   if (error) return { data: null, error: { message: error.message } };
   if (!data) return { data: null, error: { message: `${integrationKey} is not set up` } };
   try {
-    return { data: decryptRow(data), error: null };
+    const row = decryptRow(data);
+    return { data: options.asSaved ? row : withActiveStripeKeys(row), error: null };
   } catch (e: any) {
     return { data: null, error: { message: e?.message ?? 'Could not read integration secrets' } };
   }
@@ -167,7 +211,7 @@ export async function listIntegrations(
   const rows: IntegrationRow[] = [];
   for (const row of data ?? []) {
     try {
-      rows.push(decryptRow(row));
+      rows.push(withActiveStripeKeys(decryptRow(row)));
     } catch (e) {
       console.error(`[integrations] Could not read ${integrationKey} secrets for tenant ${row.tenant_id}`);
     }

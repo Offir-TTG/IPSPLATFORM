@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
-    const { data: existing } = await loadIntegration(auth.tenant.id, integration_key);
+    const { data: existing } = await loadIntegration(auth.tenant.id, integration_key, { asSaved: true });
     if (existing) {
       return NextResponse.json({ error: 'Integration already exists' }, { status: 409 });
     }

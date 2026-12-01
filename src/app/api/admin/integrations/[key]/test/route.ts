@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { verifyTenantAdmin } from '@/lib/tenant/auth';
-import { loadIntegration } from '@/lib/integrations/store';
+import { loadIntegration, stripeKeyMismatch, stripeKeysFor, stripeMode, type StripeMode } from '@/lib/integrations/store';
 // import { DocuSignClient } from '@/lib/docusign/client';
 // import { ZoomClient } from '@/lib/zoom/client';
 import Stripe from 'stripe';
@@ -28,7 +28,7 @@ export async function POST(
     }
 
     // This tenant's own integration, secrets decrypted on the server only.
-    const { data: integration, error: fetchError } = await loadIntegration(auth.tenant.id, params.key);
+    const { data: integration, error: fetchError } = await loadIntegration(auth.tenant.id, params.key, { asSaved: true });
 
     if (fetchError || !integration) {
       return NextResponse.json(
@@ -49,9 +49,13 @@ export async function POST(
         testResult = await testDocuSignConnection(credentials);
         break;
 
-      case 'stripe':
-        testResult = await testStripeConnection(credentials);
+      case 'stripe': {
+        // The tab the admin is looking at: Production or Test.
+        const body = await request.json().catch(() => ({}));
+        const mode: StripeMode = body?.mode === 'live' ? 'live' : body?.mode === 'test' ? 'test' : stripeMode();
+        testResult = await testStripeConnection(stripeKeysFor(credentials, mode), mode);
         break;
+      }
 
       case 'zoom':
         testResult = await testZoomConnection(credentials);
@@ -277,14 +281,17 @@ Or manually visit DocuSign and grant consent for this integration.`
 }
 
 // Test Stripe connection
-async function testStripeConnection(credentials: Record<string, any>) {
+async function testStripeConnection(credentials: Record<string, any>, mode: StripeMode) {
   try {
+    const tab = mode === 'live' ? 'Production' : 'Test';
     if (!credentials.secret_key) {
       return {
         success: false,
-        message: 'Stripe secret key is missing'
+        message: `The ${tab} secret key is missing`
       };
     }
+    const mismatch = stripeKeyMismatch('secret_key', credentials.secret_key, mode);
+    if (mismatch) return { success: false, message: mismatch };
 
     const stripe = new Stripe(credentials.secret_key, {
       apiVersion: '2023-10-16',
@@ -296,7 +303,7 @@ async function testStripeConnection(credentials: Record<string, any>) {
     if (account) {
       return {
         success: true,
-        message: `Connected to Stripe account: ${account.email || account.id}`
+        message: `${mode === 'live' ? 'Production' : 'Test'}: connected to Stripe account ${account.email || account.id}`
       };
     } else {
       return {

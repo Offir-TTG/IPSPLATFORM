@@ -196,8 +196,8 @@ export default function StripePaymentForm({
     );
   }
 
-  // Compact: the test-card hint only with test keys.
-  const showTestHint = !compact || publishableKey.startsWith('pk_test_');
+  // The test-card hint only with test keys; real clients never see it.
+  const showTestHint = publishableKey.startsWith('pk_test_');
 
   return (
     <div className={compact ? 'grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-3' : 'space-y-4'}>

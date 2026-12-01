@@ -6,6 +6,7 @@ import { useState, useEffect } from 'react';
 import { AdminLayout } from '@/components/admin/AdminLayout';
 import { useAdminLanguage } from '@/context/AppContext';
 import { toast } from 'sonner';
+import { STRIPE_KEY_FIELDS, STRIPE_WEBHOOK_URL, stripeKeyMismatch, type StripeMode } from '@/lib/integrations/stripe-keys';
 import {
   FileSignature,
   CreditCard,
@@ -81,6 +82,26 @@ export default function IntegrationsPage() {
   const [saving, setSaving] = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
   const [showCredentials, setShowCredentials] = useState<Record<string, boolean>>({});
+  // Stripe keeps two sets of keys: Production (real money) and Test (the
+  // sandbox). Which tab is open, and the reason under a key put in the wrong tab.
+  const [stripeTab, setStripeTab] = useState<StripeMode>('live');
+  const [stripeErrors, setStripeErrors] = useState<Record<string, string>>({});
+  /** The saved name of a field: Stripe's keys are saved per tab. */
+  const credKey = (integrationKey: string, fieldKey: string) =>
+    integrationKey === 'stripe' && (STRIPE_KEY_FIELDS as readonly string[]).includes(fieldKey)
+      ? `${stripeTab}_${fieldKey}`
+      : fieldKey;
+  const stripeKeyProblem = (field: string, value: string, mode: StripeMode): string | null => {
+    if (!stripeKeyMismatch(field, value, mode)) return null;
+    const which = `${mode === 'live' ? 'notLive' : 'notTest'}${field === 'secret_key' ? 'Secret' : 'Publishable'}`;
+    const fallback = {
+      notLiveSecret: 'This is not a live key. Production needs a key starting with sk_live_ or rk_live_.',
+      notLivePublishable: 'This is not a live key. Production needs a key starting with pk_live_.',
+      notTestSecret: 'This is not a test key. Test needs a key starting with sk_test_ or rk_test_.',
+      notTestPublishable: 'This is not a test key. Test needs a key starting with pk_test_.',
+    }[which] as string;
+    return t(`admin.integrations.stripe.${which}`, fallback);
+  };
   // The open integration, or null for the cards. Kept in the address (?i=)
   // so Back in the browser returns to the cards and a link opens one.
   const [activeTab, setActiveTab] = useState<string | null>(null);
@@ -219,14 +240,14 @@ export default function IntegrationsPage() {
           key: 'secret_key',
           label: t('admin.integrations.stripe.secretKey', 'Secret Key'),
           type: 'password',
-          placeholder: 'sk_test_...',
+          placeholder: `sk_${stripeTab}_...`,
           required: true
         },
         {
           key: 'publishable_key',
           label: t('admin.integrations.stripe.publishableKey', 'Publishable Key'),
           type: 'text',
-          placeholder: 'pk_test_...',
+          placeholder: `pk_${stripeTab}_...`,
           required: true
         },
         {
@@ -497,6 +518,26 @@ export default function IntegrationsPage() {
       const integration = integrations.find(i => i.integration_key === integrationKey);
       const config = integrationConfigs.find(c => c.key === integrationKey);
 
+      // Stripe: a key in the wrong tab stops the save, with the reason under it.
+      if (integrationKey === 'stripe') {
+        const found: Record<string, string> = {};
+        for (const mode of ['live', 'test'] as const) {
+          for (const field of STRIPE_KEY_FIELDS) {
+            const value = integration?.credentials?.[`${mode}_${field}`];
+            if (typeof value !== 'string' || value.startsWith('••••')) continue;
+            const problem = stripeKeyProblem(field, value.trim(), mode);
+            if (problem) found[`${mode}_${field}`] = problem;
+          }
+        }
+        setStripeErrors(found);
+        const first = Object.keys(found)[0];
+        if (first) {
+          setStripeTab(first.startsWith('live_') ? 'live' : 'test');
+          toast.error(found[first]);
+          return;
+        }
+      }
+
       // If no integration exists, create a default one
       const dataToSave = integration || {
         integration_key: integrationKey,
@@ -523,6 +564,16 @@ export default function IntegrationsPage() {
         await fetchIntegrations();
       } else {
         const errorData = await response.json();
+        if (integrationKey === 'stripe' && errorData.fieldErrors) {
+          const found: Record<string, string> = {};
+          for (const name of Object.keys(errorData.fieldErrors)) {
+            const [mode, ...rest] = name.split('_');
+            found[name] = stripeKeyProblem(rest.join('_'), 'x', mode as StripeMode) || errorData.fieldErrors[name];
+          }
+          setStripeErrors(found);
+          const first = Object.keys(found)[0];
+          if (first) setStripeTab(first.startsWith('live_') ? 'live' : 'test');
+        }
         throw new Error(errorData.error || 'Failed to save configuration');
       }
     } catch (error) {
@@ -536,8 +587,12 @@ export default function IntegrationsPage() {
   const handleTest = async (integrationKey: string) => {
     setTesting(integrationKey);
     try {
+      // Stripe tests the tab that's open: Production or Test.
       const response = await fetch(`/api/admin/integrations/${integrationKey}/test`, {
         method: 'POST',
+        ...(integrationKey === 'stripe'
+          ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: stripeTab }) }
+          : {}),
       });
 
       const result = await response.json();
@@ -599,6 +654,13 @@ export default function IntegrationsPage() {
     fieldKey: string,
     value: any
   ) => {
+    if (integrationKey === 'stripe' && stripeErrors[fieldKey]) {
+      setStripeErrors(prev => {
+        const next = { ...prev };
+        delete next[fieldKey];
+        return next;
+      });
+    }
     setIntegrations(prev => {
       const existing = prev.find(i => i.integration_key === integrationKey);
       if (existing) {
@@ -732,7 +794,7 @@ export default function IntegrationsPage() {
                       const integration = getIntegrationData(config.key);
                       const filledIn = config.fields
                         .filter((field) => field.required)
-                        .every((field) => integration?.credentials?.[field.key]);
+                        .every((field) => integration?.credentials?.[credKey(config.key, field.key)]);
                       const state = integration?.is_enabled && filledIn ? 'on' : filledIn ? 'off' : 'missing';
                       const Arrow = isRtl ? ChevronLeft : ChevronRight;
                       return (
@@ -798,11 +860,14 @@ export default function IntegrationsPage() {
             const integration = getIntegrationData(config.key);
             const isEnabled = integration?.is_enabled || false;
             const status = integration?.status || 'disconnected';
+            const webhookUrl = config.key === 'stripe'
+              ? STRIPE_WEBHOOK_URL[stripeTab]
+              : `${typeof window !== 'undefined' ? window.location.origin : ''}/api/webhooks/${config.key}`;
 
             // Check if required credentials are filled
             const hasRequiredCredentials = config.fields
               .filter(field => field.required)
-              .every(field => integration?.credentials?.[field.key]);
+              .every(field => integration?.credentials?.[credKey(config.key, field.key)]);
 
             return (
               <div
@@ -959,6 +1024,71 @@ export default function IntegrationsPage() {
                     </button>
                   </div>
 
+                  {config.key === 'stripe' && (
+                    <>
+                      <div role="tablist" style={{
+                        display: 'flex',
+                        gap: '0.375rem',
+                        padding: '0.25rem',
+                        borderRadius: 'calc(var(--radius) * 1.5)',
+                        backgroundColor: 'hsl(var(--muted))',
+                        marginBottom: '0.875rem'
+                      }}>
+                        {(['live', 'test'] as const).map(mode => (
+                          <button
+                            key={mode}
+                            type="button"
+                            role="tab"
+                            aria-selected={stripeTab === mode}
+                            onClick={() => setStripeTab(mode)}
+                            style={{
+                              flex: 1,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '0.5rem',
+                              padding: '0.5rem 0.75rem',
+                              borderRadius: 'var(--radius)',
+                              border: 'none',
+                              cursor: 'pointer',
+                              fontSize: 'var(--font-size-sm)',
+                              fontWeight: 600,
+                              backgroundColor: stripeTab === mode ? 'hsl(var(--background))' : 'transparent',
+                              color: stripeTab === mode ? 'hsl(var(--foreground))' : 'hsl(var(--muted-foreground))',
+                              boxShadow: stripeTab === mode ? '0 1px 2px rgb(0 0 0 / 0.12)' : 'none'
+                            }}
+                          >
+                            <span aria-hidden style={{
+                              width: '8px',
+                              height: '8px',
+                              borderRadius: '50%',
+                              backgroundColor: mode === 'live' ? 'hsl(152 80% 26%)' : 'hsl(35 100% 34%)'
+                            }} />
+                            {mode === 'live'
+                              ? t('admin.integrations.stripe.tabLive', 'Production')
+                              : t('admin.integrations.stripe.tabTest', 'Test')}
+                          </button>
+                        ))}
+                      </div>
+                      <div style={{
+                        padding: '0.75rem 0.875rem',
+                        borderRadius: 'calc(var(--radius) * 1.5)',
+                        marginBottom: '1rem',
+                        fontSize: 'var(--font-size-sm)',
+                        backgroundColor: stripeTab === 'live' ? 'hsl(152 60% 40% / 0.12)' : 'hsl(38 100% 50% / 0.14)'
+                      }}>
+                        <strong style={{ display: 'block' }}>
+                          {stripeTab === 'live'
+                            ? t('admin.integrations.stripe.liveTitle', 'Real money. Used by the live portal.')
+                            : t('admin.integrations.stripe.testTitle', 'Sandbox. No real money.')}
+                        </strong>
+                        {stripeTab === 'live'
+                          ? t('admin.integrations.stripe.liveBody', 'portal.iparentingschool.com charges clients with these keys.')
+                          : t('admin.integrations.stripe.testBody', 'Used on your computer (localhost) and on uat. Pay with card 4242 4242 4242 4242.')}
+                      </div>
+                    </>
+                  )}
+
                   <div style={{
                     display: 'grid',
                     gridTemplateColumns: isDesktop ? 'repeat(2, 1fr)' : '1fr',
@@ -983,11 +1113,11 @@ export default function IntegrationsPage() {
 
                         {field.type === 'select' ? (
                           <select
-                            value={integration?.credentials?.[field.key] || ''}
+                            value={integration?.credentials?.[credKey(config.key, field.key)] || ''}
                             onChange={(e) => updateIntegrationField(
                               config.key,
                               'credentials',
-                              field.key,
+                              credKey(config.key, field.key),
                               e.target.value
                             )}
                             style={{
@@ -1010,11 +1140,11 @@ export default function IntegrationsPage() {
                         ) : field.type === 'textarea' ? (
                           <textarea
                             placeholder={field.placeholder}
-                            value={integration?.credentials?.[field.key] || ''}
+                            value={integration?.credentials?.[credKey(config.key, field.key)] || ''}
                             onChange={(e) => updateIntegrationField(
                               config.key,
                               'credentials',
-                              field.key,
+                              credKey(config.key, field.key),
                               e.target.value
                             )}
                             style={{
@@ -1036,11 +1166,11 @@ export default function IntegrationsPage() {
                                 : 'text'
                             }
                             placeholder={field.placeholder}
-                            value={integration?.credentials?.[field.key] || ''}
+                            value={integration?.credentials?.[credKey(config.key, field.key)] || ''}
                             onChange={(e) => updateIntegrationField(
                               config.key,
                               'credentials',
-                              field.key,
+                              credKey(config.key, field.key),
                               e.target.value
                             )}
                             style={{
@@ -1052,6 +1182,18 @@ export default function IntegrationsPage() {
                               fontSize: 'var(--font-size-sm)'
                             }}
                           />
+                        )}
+                        {config.key === 'stripe' && field.key === 'secret_key' && (
+                          <p style={{ fontSize: 'var(--font-size-xs)', color: 'hsl(var(--muted-foreground))', marginTop: '0.25rem' }}>
+                            {stripeTab === 'live'
+                              ? t('admin.integrations.stripe.secretKeyHintLive', 'Starts with sk_live_ or rk_live_')
+                              : t('admin.integrations.stripe.secretKeyHintTest', 'Starts with sk_test_ or rk_test_')}
+                          </p>
+                        )}
+                        {config.key === 'stripe' && stripeErrors[credKey(config.key, field.key)] && (
+                          <p role="alert" style={{ fontSize: 'var(--font-size-xs)', color: 'hsl(var(--destructive))', marginTop: '0.25rem' }}>
+                            {stripeErrors[credKey(config.key, field.key)]}
+                          </p>
                         )}
                       </div>
                     ))}
@@ -1074,7 +1216,9 @@ export default function IntegrationsPage() {
                       marginBottom: '1rem'
                     }}>
                       <Settings className="h-4 w-4" />
-                      {t('admin.integrations.settings', 'Integration Settings')}
+                      {config.key === 'stripe'
+                        ? t('admin.integrations.stripe.bothTabs', 'Both tabs')
+                        : t('admin.integrations.settings', 'Integration Settings')}
                     </h3>
                     <div style={{
                       display: 'grid',
@@ -1218,7 +1362,11 @@ export default function IntegrationsPage() {
                       marginBottom: '0.5rem'
                     }}>
                       <Globe className="h-4 w-4" />
-                      {t('admin.integrations.webhookUrl', 'Webhook URL')}
+                      {config.key !== 'stripe'
+                        ? t('admin.integrations.webhookUrl', 'Webhook URL')
+                        : stripeTab === 'live'
+                          ? t('admin.integrations.stripe.webhookLive', 'Webhook URL for Stripe (live mode)')
+                          : t('admin.integrations.stripe.webhookTest', 'Webhook URL for Stripe (test mode)')}
                     </h3>
                     <p style={{
                       fontSize: 'var(--font-size-xs)',
@@ -1234,7 +1382,7 @@ export default function IntegrationsPage() {
                     }}>
                       <input
                         type="text"
-                        value={`${window.location.origin}/api/webhooks/${config.key}`}
+                        value={webhookUrl}
                         readOnly
                         style={{
                           flex: 1,
@@ -1253,7 +1401,7 @@ export default function IntegrationsPage() {
                       <button
                         onClick={() => {
                           navigator.clipboard.writeText(
-                            `${window.location.origin}/api/webhooks/${config.key}`
+                            webhookUrl
                           );
                           toast.success(t('admin.integrations.copied', 'Webhook URL copied to clipboard'));
                         }}

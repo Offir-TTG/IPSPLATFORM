@@ -6,6 +6,8 @@ import {
   maskCredentials,
   mergeSubmittedCredentials,
   saveIntegration,
+  STRIPE_KEY_FIELDS,
+  stripeKeyMismatch,
 } from '@/lib/integrations/store';
 import { clearEmailConfigCache } from '@/lib/email/send';
 
@@ -32,7 +34,7 @@ export async function GET(
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    const { data: integration, error } = await loadIntegration(auth.tenant.id, params.key);
+    const { data: integration, error } = await loadIntegration(auth.tenant.id, params.key, { asSaved: true });
     if (error || !integration) {
       return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
     }
@@ -80,8 +82,25 @@ export async function PUT(
 
     // The screen sends secrets back masked when they weren't changed; those
     // keep the saved value.
-    const { data: existing } = await loadIntegration(auth.tenant.id, params.key);
+    const { data: existing } = await loadIntegration(auth.tenant.id, params.key, { asSaved: true });
     const mergedCredentials = mergeSubmittedCredentials(existing?.credentials, sanitizedCredentials);
+
+    // Stripe: a test key on Production (or a live key on Test) is refused, so
+    // real money and the sandbox can't be mixed up.
+    if (params.key === 'stripe') {
+      const fieldErrors: Record<string, string> = {};
+      for (const mode of ['live', 'test'] as const) {
+        for (const field of STRIPE_KEY_FIELDS) {
+          const name = `${mode}_${field}`;
+          const value = mergedCredentials[name];
+          const problem = typeof value === 'string' ? stripeKeyMismatch(field, value.trim(), mode) : null;
+          if (problem) fieldErrors[name] = problem;
+        }
+      }
+      if (Object.keys(fieldErrors).length > 0) {
+        return NextResponse.json({ error: Object.values(fieldErrors)[0], fieldErrors }, { status: 400 });
+      }
+    }
 
     const { data, error } = await saveIntegration(auth.tenant.id, params.key, {
       integration_name,

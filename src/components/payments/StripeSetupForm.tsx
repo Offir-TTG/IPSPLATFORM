@@ -186,8 +186,8 @@ export default function StripeSetupForm({
         </Alert>
       )}
 
-      {/* Compact: the test-card hint only with test keys. */}
-      {(!compact || publishableKey.startsWith('pk_test_')) && (
+      {/* The test-card hint only with test keys; real clients never see it. */}
+      {publishableKey.startsWith('pk_test_') && (
         <Alert className={compact ? 'py-2 text-xs' : undefined}>
           <CreditCard className="h-4 w-4" />
           <AlertDescription>
