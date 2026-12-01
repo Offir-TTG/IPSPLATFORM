@@ -25,7 +25,8 @@ IPSPlatform (this repo: the client portal) and IParentingSchool (the website + C
 - **The database.** UAT uses the same Supabase project as PROD. Anything done on UAT (an enrollment, a payment record, an admin edit, a script) changes live data. Code is tested on UAT; data is not separate.
 - **Payments.** Settings → Integrations → Stripe has two tabs, saved as `live_*` and `test_*` credentials. PROD (Vercel production) always uses Production, which is real money. UAT and localhost always use Test (sandbox, card 4242 4242 4242 4242). The choice is made in `src/lib/integrations/store.ts` (`stripeMode()`). `STRIPE_MODE=live|test` overrides it and is not set anywhere; don't set it without the owner. Save refuses a key put in the wrong tab.
 - **Scheduled jobs** (Vercel crons) run on PROD only.
-- **No search indexing.** UAT is open to anyone with the address (custom domains aren't behind Vercel sign-in), so non-production builds send `X-Robots-Tag: noindex`.
+- **UAT is private.** Vercel Authentication covers every deployment except the production domains, so the UAT addresses ask for a Vercel sign-in (team members only). Outside services can't reach UAT either: Stripe's sandbox webhooks to UAT need Vercel's "Protection Bypass for Automation", which isn't set up. Non-production builds also send `X-Robots-Tag: noindex` as a second guard.
+- **Never write to live Stripe from a script or from your computer.** Scripts can decrypt the Production keys from the shared database. Use them for read-only checks only (account, webhooks, payment lookups), and only when the owner asks. Creating, charging, refunding or cancelling with live keys happens only through the live portal.
 
 ## Vercel settings per environment
 
