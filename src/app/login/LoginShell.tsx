@@ -117,7 +117,7 @@ export function LoginShell({
 
         {/* The picture: beside the form on a computer, on top on a phone. */}
         <figure className="relative order-first m-0 h-[260px] shrink-0 overflow-hidden bg-[#e9e3f1] lg:order-none lg:h-auto lg:min-h-[560px] lg:flex-1 lg:rounded-[28px]">
-          {ready && <img src={imageUrl} alt="" className="absolute inset-0 h-full w-full object-cover object-[55%_35%] lg:object-[50%_30%]" />}
+          {ready && <img src={imageUrl} alt="" className="absolute inset-0 h-full w-full object-cover object-[55%_12%] lg:object-[50%_30%]" />}
           <div className="absolute inset-x-4 top-2 flex items-center justify-between gap-2 lg:hidden">
             <span className="flex min-w-0 items-center gap-2 rounded-full bg-white py-1.5 pe-3 ps-1.5">
               {ready && <img src={logo} alt="" className="h-[30px] w-7 shrink-0 object-contain" />}

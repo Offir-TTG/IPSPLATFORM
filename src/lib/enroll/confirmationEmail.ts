@@ -1,6 +1,7 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { sendTemplateEmail } from '@/lib/email/emailService';
+import { loadSchool, viaLogin } from '@/lib/messaging/deliver';
 
 /**
  * The enrollment confirmation: the email template chosen on the product
@@ -34,7 +35,9 @@ export async function sendEnrollmentConfirmation(
     ]);
     if (!client?.email) return { sent: false, reason: 'no email' };
 
-    const base = (process.env.NEXT_PUBLIC_APP_URL || input.origin).replace(/\/$/, '');
+    // The client portal's address (the school's portal URL), through the
+    // login page: a client who isn't logged in logs in and lands on their home.
+    const base = ((await loadSchool(db, e.tenant_id)).portalBase || input.origin).replace(/\/$/, '');
     // The client portal is Hebrew; an English preference gets the English version.
     const language = client.preferred_language === 'en' ? 'en' : 'he';
     const result = await sendTemplateEmail({
@@ -50,7 +53,7 @@ export async function sendEnrollmentConfirmation(
         enrollmentDate: new Date().toISOString(),
         totalAmount: Number(e.total_amount) || 0,
         currency: e.currency || 'USD',
-        dashboardUrl: `${base}/dashboard`,
+        dashboardUrl: `${base}${viaLogin('/dashboard')}`,
         organizationName: tenant?.name || '',
       },
       priority: 'high',

@@ -80,7 +80,7 @@ function SetupForm({ clientSecret, onSuccess, onError, compact }: SetupFormProps
   };
 
   return (
-    <form id={compact?.formId} onSubmit={handleSubmit} className={compact ? 'grid gap-3' : 'space-y-4'}>
+    <form id={compact?.formId} onSubmit={handleSubmit} className={compact ? 'grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-3' : 'space-y-4'}>
       <PaymentElement />
 
       {message && (
@@ -175,7 +175,7 @@ export default function StripeSetupForm({
   }
 
   return (
-    <div className={compact ? 'grid gap-3' : 'space-y-4'}>
+    <div className={compact ? 'grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-3' : 'space-y-4'}>
       {/* Compact: the step's own line already says nothing is charged now. */}
       {!compact && (
         <Alert>

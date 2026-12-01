@@ -208,11 +208,11 @@ export function ProgramSpaceView({ space }: { space: ProgramSpace }) {
                 [
                   ['lessons', 'השיעורים'],
                   ['files', `קבצים${filesCount ? ` · ${filesCount}` : ''}`],
-                  ...(course.data?.course.features?.grades === false ? [] : [['grades', 'ציונים']]),
-                  ...(course.data?.course.features?.attendance === false ? [] : [['attendance', 'נוכחות']]),
+                  ...(course.data?.course.features?.grades === true ? [['grades', 'ציונים']] : []),
+                  ...(course.data?.course.features?.attendance === true ? [['attendance', 'נוכחות']] : []),
                   ['about', 'על הקורס'],
                 ] as [CoursePart, string][]
-              ).filter(([k]) => (k !== 'grades' || course.data?.course.features?.grades !== false) && (k !== 'attendance' || course.data?.course.features?.attendance !== false)).map(([k, label]) => (
+              ).filter(([k]) => (k !== 'grades' || course.data?.course.features?.grades === true) && (k !== 'attendance' || course.data?.course.features?.attendance === true)).map(([k, label]) => (
                 <button
                   key={k}
                   type="button"

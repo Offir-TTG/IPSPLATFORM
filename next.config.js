@@ -34,6 +34,11 @@ const nextConfig = {
       { source: '/admin/emails/templates/:id', destination: '/admin/communications/templates/:id', permanent: false },
       { source: '/admin/notifications', destination: '/admin/communications/messages', permanent: false },
       { source: '/admin/notifications/new', destination: '/admin/communications/messages/new', permanent: false },
+      // The money lists, disputes and reports live in the Money center now.
+      { source: '/admin/payments/schedules', destination: '/admin/payments?tab=collect', permanent: false },
+      { source: '/admin/payments/transactions', destination: '/admin/payments?tab=collect', permanent: false },
+      { source: '/admin/payments/disputes', destination: '/admin/payments?tab=collect', permanent: false },
+      { source: '/admin/payments/reports', destination: '/admin/payments?tab=explore', permanent: false },
     ];
   },
   // Pages may be shown inside a frame only by this site itself (the portal

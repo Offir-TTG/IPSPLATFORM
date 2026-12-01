@@ -644,11 +644,11 @@ export default function EnrollmentPayment({ enrollmentId, token, embedded = fals
   };
 
   const ui = {
-    root: embedded ? 'pay-root grid gap-3 text-[#221a2e]' : 'pay-root min-h-screen bg-[#f6f3fa] px-4 py-4 sm:py-8 text-[#221a2e]',
-    inner: embedded ? 'grid min-w-0 gap-3' : 'mx-auto grid w-full min-w-0 max-w-[640px] gap-3',
+    root: embedded ? 'pay-root grid grid-cols-[minmax(0,1fr)] gap-3 text-[#221a2e]' : 'pay-root min-h-screen bg-[#f6f3fa] px-4 py-4 sm:py-8 text-[#221a2e]',
+    inner: embedded ? 'grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3' : 'mx-auto grid w-full min-w-0 max-w-[640px] grid-cols-[minmax(0,1fr)] gap-3',
     card: embedded
-      ? 'pay-card grid min-w-0 gap-3'
-      : 'pay-card grid min-w-0 gap-3 rounded-2xl border border-[#e9e3f1] bg-white p-4',
+      ? 'pay-card grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3'
+      : 'pay-card grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 rounded-2xl border border-[#e9e3f1] bg-white p-4',
     title: 'm-0 text-lg font-semibold',
     primary: 'inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#5b3a8e] px-[22px] text-[15px] font-semibold text-white transition-colors hover:bg-[#4b2f77] disabled:cursor-not-allowed disabled:opacity-60',
     back: 'inline-flex items-center gap-1 px-1 py-2 text-sm font-semibold text-[#73698a] hover:text-[#221a2e]',
@@ -861,7 +861,7 @@ export default function EnrollmentPayment({ enrollmentId, token, embedded = fals
         aria-hidden="true"
       />
       {badge}
-      <span className="min-w-0">
+      <span className="min-w-0 flex-1">
         <span className="block font-bold">{name}</span>
         <span className="block text-[12.5px] text-[#73698a]">{detail}</span>
       </span>
@@ -925,7 +925,7 @@ export default function EnrollmentPayment({ enrollmentId, token, embedded = fals
           {cardMethods.length > 0 && (
             <>
               <div className="-mb-1 text-[13.5px] font-semibold">{t('enrollment.wizard.compact.pay.howToPay', 'How to pay')}</div>
-              <div className="grid gap-2" role="radiogroup" aria-label={t('enrollment.wizard.compact.pay.howToPay', 'How to pay')}>
+              <div className="grid grid-cols-[minmax(0,1fr)] gap-2" role="radiogroup" aria-label={t('enrollment.wizard.compact.pay.howToPay', 'How to pay')}>
                 {cardMethods.map((method: any) =>
                   cardOption(
                     usingSavedCard && selectedPaymentMethodId === method.id,

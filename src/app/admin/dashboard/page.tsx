@@ -173,7 +173,7 @@ export default function AdminDashboardPage() {
         t('admin.dashboard.todo.disputes.text', 'A customer asked their bank for {amount} back. Send Stripe your answer before the deadline.'),
         { amount: money(a.disputes.amount) },
       ),
-      href: '/admin/payments/disputes',
+      href: '/admin/payments?tab=collect',
       cta: t('admin.dashboard.todo.disputes.cta', 'Answer the dispute'),
     });
   }
@@ -185,7 +185,7 @@ export default function AdminDashboardPage() {
       count: a.late.count,
       label: t('admin.dashboard.todo.late.label', 'late payments'),
       text: t('admin.dashboard.todo.late.text', 'Charges that failed or are past their date. Retry, or send the parent a payment link.'),
-      href: '/admin/payments/schedules?status=overdue',
+      href: '/admin/payments?status=late',
       cta: t('admin.dashboard.todo.late.cta', 'See late payments'),
     });
   }
@@ -451,7 +451,7 @@ export default function AdminDashboardPage() {
           <section className={card} aria-labelledby="money-h">
             <div className="flex items-baseline justify-between gap-2">
               <h2 id="money-h" className="text-lg font-semibold">{t('admin.dashboard.money.title', 'Money, last 6 months')}</h2>
-              <Link href="/admin/payments/reports" className={linkCls}>{t('admin.dashboard.money.reports', 'Reports')}</Link>
+              <Link href="/admin/payments?tab=explore" className={linkCls}>{t('admin.dashboard.money.reports', 'Reports')}</Link>
             </div>
             <p className="mt-0.5 text-sm text-muted-foreground">
               {t('admin.dashboard.money.subtitle', "Collected each month. The last bar is what's still expected next month.")}

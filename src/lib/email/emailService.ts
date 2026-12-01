@@ -6,6 +6,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { sendEmail } from './send';
 import { renderEmailTemplate } from './templateEngine';
+import { renderEmailLayout } from './layout';
 import type {
   EmailTemplate,
   EmailTemplateVersion,
@@ -218,6 +219,11 @@ export async function sendTemplateEmail(
       };
     }
 
+    // The school's email frame (header, footer, colours), as the template
+    // preview in the admin shows it. A template that is already a whole
+    // email document is sent as it is.
+    const finalHtml = /<html[\s>]|<body[\s>]/i.test(html) ? html : await withSchoolLayout(html, tenantId, language, variables.organizationName, db);
+
     // Render subject with variables
     const subjectTemplate = Handlebars.compile(version.subject);
     const subject = subjectTemplate(allVariables);
@@ -231,7 +237,7 @@ export async function sendTemplateEmail(
       templateId: template.id,
       language,
       subject,
-      bodyHtml: html,
+      bodyHtml: finalHtml,
       bodyText: text,
       templateVariables: variables,
       priority,
@@ -318,3 +324,27 @@ export async function sendSimpleEmail(options: {
 
 // Import Handlebars for subject rendering
 import Handlebars from 'handlebars';
+
+/** A template's words inside the school's email frame (same branding order as the admin preview). */
+async function withSchoolLayout(inner: string, tenantId: string, language: EmailLanguage, orgName: string | undefined, db?: any): Promise<string> {
+  try {
+    const supabase = db ?? (await createClient());
+    const { data: t } = await supabase
+      .from('tenants')
+      .select('name, primary_color, email_primary_color, email_button_color, email_logo_url, logo_url, email_header_style, email_footer_text')
+      .eq('id', tenantId)
+      .maybeSingle();
+    return renderEmailLayout(inner, {
+      language: language === 'he' ? 'he' : 'en',
+      organizationName: orgName || t?.name || undefined,
+      primaryColor: t?.email_primary_color || t?.primary_color || undefined,
+      buttonColor: t?.email_button_color || t?.email_primary_color || t?.primary_color || undefined,
+      logoUrl: t?.email_logo_url || t?.logo_url || undefined,
+      footerNote: t?.email_footer_text || undefined,
+      headerStyle: (t?.email_header_style as 'logo' | 'text' | 'none' | undefined) || undefined,
+    });
+  } catch (err) {
+    console.error('[email] layout failed; sending the template as it is', err);
+    return inner;
+  }
+}

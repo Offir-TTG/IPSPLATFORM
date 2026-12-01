@@ -1,0 +1,180 @@
+import 'server-only';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { unlinkedRowId } from '@/lib/payments/unlinkedPayments';
+import { getBusinessCurrency } from '@/lib/tenant/currency';
+
+/**
+ * The data behind the admin's Money center (/admin/payments), in one compact
+ * shape the page computes everything from: products, clients, enrollments,
+ * payments (with refunds), declined charges (and whether they were collected
+ * later), upcoming and late charges, coaching sessions and disputes.
+ *
+ * Rows are arrays (small to send); each list has a parallel list of the real
+ * ids so the page's actions call the existing routes (charge, retry, refund,
+ * record a payment, change a date…).
+ *
+ * Days are counted from 2018-01-01 (UTC), like the page expects.
+ */
+const EPOCH = Date.UTC(2018, 0, 1);
+const DAY = 86400000;
+const dayOf = (iso: string | null | undefined) => (iso ? Math.floor((new Date(iso).getTime() - EPOCH) / DAY) : -1);
+const one = <T,>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? x[0] ?? null : x ?? null);
+
+async function all<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await page(from, from + 999);
+    if (error) throw new Error(error.message);
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) return out;
+  }
+}
+
+/** club | program | course | coaching | consult | lecture | workshop */
+function typeOf(p: any): string {
+  if (p?.payment_model === 'subscription') return 'club';
+  const t = String(p?.type ?? '').toLowerCase();
+  if (t === 'session_pack' || t === 'coaching') return 'coaching';
+  if (t === 'program') return 'program';
+  if (t === 'course') return 'course';
+  if (t === 'lecture') return 'lecture';
+  if (t === 'consultation' || t === 'consult') return 'consult';
+  return 'workshop';
+}
+
+/** "14 Main St, Yonkers, NY 10701, USA" → ["Yonkers", "USA"] */
+function placeOf(location: string | null | undefined): [string, string] {
+  const parts = String(location ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length) return ['לא ידוע', 'לא ידוע'];
+  const country = parts[parts.length - 1].replace(/\d+/g, '').trim() || 'לא ידוע';
+  const city = parts.length >= 3 ? parts[parts.length - 3] : parts[0];
+  return [city || 'לא ידוע', country];
+}
+
+export async function buildInsightsDataset(db: SupabaseClient, tenantId: string) {
+  const today = Math.floor((Date.now() - EPOCH) / DAY);
+  const [currency, products, enrollments, payments, schedules, sessions, disputes] = await Promise.all([
+    getBusinessCurrency(tenantId),
+    all<any>((a, b) => db.from('products').select('id, title, type, price, payment_model').eq('tenant_id', tenantId).order('id').range(a, b)),
+    all<any>((a, b) => db.from('enrollments').select('id, user_id, product_id, status, created_at, enrolled_at, cancelled_at, completed_at, coach_id, total_amount, payment_plan_id, payment_plan:payment_plans!enrollments_payment_plan_id_fkey(plan_type)').eq('tenant_id', tenantId).order('id').range(a, b)),
+    all<any>((a, b) => db.from('payments').select('id, enrollment_id, user_id, amount, refunded_amount, status, paid_at, created_at, payment_method, payment_schedule_id, stripe_payment_intent_id, metadata').eq('tenant_id', tenantId).order('id').range(a, b)),
+    all<any>((a, b) => db.from('payment_schedules').select('id, enrollment_id, amount, scheduled_date, paid_date, status, retry_count, last_error, updated_at').eq('tenant_id', tenantId).order('id').range(a, b)),
+    all<any>((a, b) => db.from('coaching_sessions').select('*').eq('tenant_id', tenantId).order('id').range(a, b)).catch(() => []),
+    all<any>((a, b) => db.from('payment_disputes').select('*').eq('tenant_id', tenantId).order('id').range(a, b)).catch(() => []),
+  ]);
+
+  // Products (plus one for payments with no enrollment: a card charged by hand).
+  const P: any[] = []; const productIds: string[] = []; const pIdx = new Map<string, number>();
+  for (const p of products) { pIdx.set(p.id, P.length); productIds.push(p.id); P.push([p.title ?? '', typeOf(p), Number(p.price) || 0]); }
+  const looseProduct = () => { if (!pIdx.has('__loose')) { pIdx.set('__loose', P.length); productIds.push(''); P.push(['חיוב חד־פעמי', 'consult', 0]); } return pIdx.get('__loose')!; };
+
+  // Enrollments that are real purchases (not a link still waiting).
+  const live = enrollments.filter((e) => ['active', 'completed', 'cancelled', 'suspended'].includes(e.status) && pIdx.has(e.product_id));
+  const userIds = new Set<string>(live.map((e) => e.user_id).filter(Boolean));
+  payments.forEach((p) => { if (p.user_id) userIds.add(p.user_id); });
+  const coachIds = new Set<string>(live.map((e) => e.coach_id).filter(Boolean));
+  const people = userIds.size || coachIds.size
+    ? await all<any>((a, b) => db.from('users').select('id, email, first_name, last_name, location, created_at').in('id', [...userIds, ...coachIds]).range(a, b))
+    : [];
+  const person = new Map(people.map((u) => [u.id, u]));
+  const nameOf = (u: any) => `${u?.first_name ?? ''} ${u?.last_name ?? ''}`.trim() || u?.email || 'לקוח';
+
+  const cities: [string, string][] = []; const cityIdx = new Map<string, number>();
+  const C: any[] = []; const clientIds: string[] = []; const clientEmails: string[] = []; const cIdx = new Map<string, number>();
+  const clientOf = (uid: string) => {
+    if (cIdx.has(uid)) return cIdx.get(uid)!;
+    const u = person.get(uid);
+    const place = placeOf(u?.location); const key = place.join('|');
+    if (!cityIdx.has(key)) { cityIdx.set(key, cities.length); cities.push(place); }
+    cIdx.set(uid, C.length); clientIds.push(uid); clientEmails.push(u?.email ?? '');
+    // [name, city, source, campaign, firstDay (set below), card expiry (unknown here)]
+    C.push([nameOf(u), cityIdx.get(key)!, 0, 0, today, today + 100000]);
+    return cIdx.get(uid)!;
+  };
+  const coaches: string[] = []; const coachIdx = new Map<string, number>();
+  const coachOf = (id: string | null) => { if (!id) return -1; if (!coachIdx.has(id)) { coachIdx.set(id, coaches.length); coaches.push(nameOf(person.get(id))); } return coachIdx.get(id)!; };
+
+  const schedByEnr = new Map<string, any[]>();
+  schedules.forEach((s) => { const l = schedByEnr.get(s.enrollment_id) ?? []; l.push(s); schedByEnr.set(s.enrollment_id, l); });
+
+  const E: any[] = []; const enrollmentIds: string[] = []; const eIdx = new Map<string, number>();
+  const STATUS: Record<string, number> = { active: 0, completed: 1, cancelled: 2, suspended: 3 };
+  for (const e of live) {
+    if (!e.user_id) continue;
+    const ci = clientOf(e.user_id);
+    const pi = pIdx.get(e.product_id)!;
+    const type = P[pi][1];
+    const planType = one<any>(e.payment_plan)?.plan_type;
+    const n = (schedByEnr.get(e.id) ?? []).length;
+    const plan = type === 'club' || planType === 'subscription' ? 2 : type === 'coaching' || planType === 'per_session' ? 3 : n > 1 ? 1 : 0;
+    const start = dayOf(e.enrolled_at || e.created_at);
+    if (start < C[ci][4]) C[ci][4] = start;
+    eIdx.set(e.id, E.length); enrollmentIds.push(e.id);
+    E.push([ci, pi, start, STATUS[e.status] ?? 0, dayOf(e.cancelled_at || e.completed_at), plan, coachOf(e.coach_id), Math.round(Number(e.total_amount) || 0)]);
+  }
+  // A payment with no enrollment gets its own one-off purchase.
+  const enrollmentFor = (p: any) => {
+    if (p.enrollment_id && eIdx.has(p.enrollment_id)) return eIdx.get(p.enrollment_id)!;
+    if (!p.user_id) return -1;
+    const ci = clientOf(p.user_id);
+    const d = dayOf(p.paid_at || p.created_at);
+    if (d < C[ci][4]) C[ci][4] = d;
+    const pi = looseProduct();
+    E.push([ci, pi, d, 1, -1, 0, -1, Math.round(Number(p.amount) || 0)]); enrollmentIds.push('');
+    return E.length - 1;
+  };
+
+  // Payments received (refunds on them).
+  const PAY: any[] = []; const paymentIds: string[] = []; const refundIds: string[] = []; const intents: string[] = [];
+  for (const p of payments) {
+    if (!['paid', 'succeeded', 'completed', 'refunded', 'partially_refunded'].includes(p.status)) continue;
+    const ei = enrollmentFor(p); if (ei < 0) continue;
+    PAY.push([dayOf(p.paid_at || p.metadata?.payment_date || p.created_at), ei, Number(p.amount) || 0, Number(p.refunded_amount) || 0, p.payment_method && p.payment_method !== 'card' ? 1 : 0]);
+    paymentIds.push(p.id);
+    // What the refund dialog takes: the schedule row, or the payment itself when it has none.
+    refundIds.push(p.payment_schedule_id || unlinkedRowId(p.id));
+    intents.push(p.stripe_payment_intent_id ?? '');
+  }
+
+  // Declined charges (collected later or still open), and charges still to come.
+  const FAIL: any[] = []; const failIds: string[] = []; const SCH: any[] = []; const scheduleIds: string[] = [];
+  for (const s of schedules) {
+    const ei = eIdx.get(s.enrollment_id); if (ei === undefined) continue;
+    const due = dayOf(s.scheduled_date);
+    // [day, purchase, amount, collected day (-1 open), attempts, the reason Stripe gave]
+    if (s.status === 'failed') { FAIL.push([due, ei, Number(s.amount) || 0, -1, s.retry_count ?? 0, s.last_error ?? '']); failIds.push(s.id); continue; }
+    if (s.status === 'paid' && (s.retry_count ?? 0) > 0) { FAIL.push([due, ei, Number(s.amount) || 0, dayOf(s.paid_date), s.retry_count ?? 0, s.last_error ?? '']); failIds.push(s.id); continue; }
+    if (['pending', 'adjusted', 'processing', 'overdue', 'paused'].includes(s.status)) {
+      // 0 coming, 1 late, 2 paused, 3 being processed
+      SCH.push([due, ei, Number(s.amount) || 0, s.status === 'paused' ? 2 : s.status === 'processing' ? 3 : due < today ? 1 : 0]); scheduleIds.push(s.id);
+    }
+  }
+
+  // Coaching sessions: held 0, cancelled 1, no-show 2.
+  const SES: any[] = [];
+  for (const s of sessions) {
+    const ei = eIdx.get(s.enrollment_id); if (ei === undefined) continue;
+    const st = /no.?show/i.test(s.status) ? 2 : /cancel/i.test(s.status) ? 1 : /held|done|complete/i.test(s.status) ? 0 : -1;
+    if (st < 0) continue;
+    SES.push([dayOf(s.starts_at || s.scheduled_at || s.created_at), ei, coachOf(s.coach_id ?? null), st, st === 1 ? 0 : Number(s.price ?? s.amount ?? 0)]);
+  }
+
+  // Disputes: [day, purchase, amount, state, evidence due day, reason, evidence sent]
+  // state: needs a response 0, won 1, lost 2, under review 3, closed 4.
+  const DSTATE: Record<string, number> = { needs_response: 0, warning_needs_response: 0, won: 1, lost: 2, under_review: 3, warning_under_review: 3, closed: 4, warning_closed: 4 };
+  const DIS: any[] = []; const disputeIds: string[] = []; const disputeStripe: string[] = [];
+  for (const x of disputes) {
+    const pay = payments.find((p) => p.id === x.payment_id || (x.stripe_payment_intent_id && p.stripe_payment_intent_id === x.stripe_payment_intent_id));
+    const ei = pay ? enrollmentFor(pay) : x.enrollment_id && eIdx.has(x.enrollment_id) ? eIdx.get(x.enrollment_id)! : -1;
+    if (ei < 0) continue;
+    DIS.push([dayOf(x.created_at), ei, Number(x.amount) || 0, DSTATE[x.status] ?? 0, x.evidence_due_date ? dayOf(x.evidence_due_date) : -1, String(x.reason ?? '').replace(/_/g, ' '), x.evidence_submitted ? 1 : 0]);
+    disputeIds.push(x.id); disputeStripe.push(x.stripe_dispute_id ?? '');
+  }
+
+  return {
+    epoch: '2018-01-01', today, sample: false, currency,
+    products: P, coaches, sources: ['לא ידוע'], campaigns: ['—'], cities,
+    clients: C, enrollments: E, payments: PAY, failures: FAIL, schedules: SCH, sessions: SES, attendance: [], funnel: [], disputes: DIS,
+    ids: { products: productIds, clients: clientIds, clientEmails, enrollments: enrollmentIds, payments: paymentIds, refunds: refundIds, intents, failures: failIds, schedules: scheduleIds, disputes: disputeIds, disputeStripe },
+  };
+}

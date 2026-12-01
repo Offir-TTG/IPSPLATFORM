@@ -60,9 +60,12 @@ export function ClubSpaceView({ space, serverNow }: { space: ClubSpace; serverNo
   const initials = letters.every((l) => /[֐-׿]/.test(l)) ? letters.join('״') : letters.join('').toUpperCase();
   const filesCount = courseFileCount(course.data);
   // Grades / attendance only when the club's course uses them (Course → Settings).
-  const usesGrades = course.data?.course.features?.grades !== false;
-  const usesAttendance = course.data?.course.features?.attendance !== false;
-  const shown: Tab = (tab === 'grades' && !usesGrades) || (tab === 'attendance' && !usesAttendance) ? 'overview' : tab;
+  // Only once the course has loaded and says so: "not loaded yet" isn't "on"
+  // (the tabs showed for a moment, then disappeared).
+  const usesGrades = course.data?.course.features?.grades === true;
+  const usesAttendance = course.data?.course.features?.attendance === true;
+  // A tab the course doesn't use falls back to the overview, decided once the course has loaded.
+  const shown: Tab = course.data && ((tab === 'grades' && !usesGrades) || (tab === 'attendance' && !usesAttendance)) ? 'overview' : tab;
 
   /** Opens a meeting in the meetings tab, here on the page. */
   const openMeeting = (id: string, join = false) => {

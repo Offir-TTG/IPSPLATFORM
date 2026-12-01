@@ -98,7 +98,7 @@ function CheckoutForm({ clientSecret, amount, currency, onSuccess, onError, comp
   };
 
   return (
-    <form id={compact?.formId} onSubmit={handleSubmit} className={compact ? 'grid gap-3' : 'space-y-4'}>
+    <form id={compact?.formId} onSubmit={handleSubmit} className={compact ? 'grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-3' : 'space-y-4'}>
       <PaymentElement />
 
       {message && (
@@ -200,7 +200,7 @@ export default function StripePaymentForm({
   const showTestHint = !compact || publishableKey.startsWith('pk_test_');
 
   return (
-    <div className={compact ? 'grid gap-3' : 'space-y-4'}>
+    <div className={compact ? 'grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-3' : 'space-y-4'}>
       {showTestHint && (
         <Alert className={compact ? 'py-2 text-xs' : undefined}>
           <Lock className="h-4 w-4" />

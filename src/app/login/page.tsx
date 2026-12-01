@@ -20,6 +20,20 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const isRtl = direction === 'rtl';
 
+  // A link that asks for a page (?next=, e.g. "update card" in an email):
+  // someone already logged in goes straight there, without the form.
+  useEffect(() => {
+    const next = safeNext();
+    if (!next) return;
+    (async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data: me } = await supabase.from('users').select('role').eq('id', user.id).maybeSingle();
+      const staff = me?.role === 'admin' || me?.role === 'super_admin';
+      if (staff || !next.startsWith('/admin')) router.replace(next);
+    })().catch(() => undefined);
+  }, [router]);
+
   // From an enrollment ("Already have an account? Log in"): the email the
   // client typed there is filled in, a line names the product that continues
   // after logging in, and "No account?" goes back to that enrollment.
@@ -217,6 +231,15 @@ export default function LoginPage() {
         return;
       }
 
+      // Came from a page that needed a login (?next=, e.g. the "update card"
+      // link in an email): back to that page. Only an address on this site;
+      // a client is never sent into the admin.
+      const nextPath = safeNext();
+      if (nextPath && (isStaff || !nextPath.startsWith('/admin'))) {
+        router.push(nextPath);
+        return;
+      }
+
       // Redirect based on user role
       if (isStaff) {
         router.push('/admin/dashboard');
@@ -300,11 +323,12 @@ export default function LoginPage() {
             </div>
 
             <div className="flex flex-col gap-2">
-              <div className="flex items-baseline justify-between">
+              <div className="flex items-center justify-between">
                 <label htmlFor="password" className="text-[15px] font-semibold">
                   {t('auth.login.password')}
                 </label>
-                <Link href="/reset-password" className="text-sm font-semibold text-[#5b3a8e] no-underline hover:text-[#3d2466]">
+                {/* A finger-sized tap area (44px) without moving anything: the negative margin keeps the row's height. */}
+                <Link href="/reset-password" className="-my-3 inline-flex min-h-[44px] items-center px-1 text-sm font-semibold text-[#5b3a8e] no-underline hover:text-[#3d2466]">
                   {t('auth.login.forgotPassword')}
                 </Link>
               </div>
@@ -343,4 +367,12 @@ export default function LoginPage() {
       }}
     </LoginShell>
   );
+}
+
+/** The page to open after logging in (?next=), only an address on this site. */
+function safeNext(): string | null {
+  if (typeof window === 'undefined') return null;
+  const next = new URLSearchParams(window.location.search).get('next');
+  if (!next || !next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return null;
+  return next;
 }

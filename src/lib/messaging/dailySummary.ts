@@ -10,7 +10,7 @@ import { randomUUID } from 'crypto';
 import { createAdminClient } from '@/lib/supabase/server';
 import { renderEmailLayout } from '@/lib/email/layout';
 import { DEFAULT_FALLBACK_TIMEZONE, wallTimeToUTC } from '@/lib/datetime/timezone';
-import { loadSchool } from './deliver';
+import { loadSchool, viaLogin } from './deliver';
 import { CATEGORY_LABEL_EN, CATEGORY_LABEL_HE, type MessageCategory } from './categories';
 
 type Db = ReturnType<typeof createAdminClient>;
@@ -160,7 +160,7 @@ export async function sendDueSummaries(opts: { dryRun?: boolean } = {}): Promise
       continue;
     }
     const lang: 'he' | 'en' = u.preferred_language === 'en' ? 'en' : 'he';
-    const settingsUrl = school.portalBase ? `${school.portalBase}/profile?tab=notify` : null;
+    const settingsUrl = school.portalBase ? `${school.portalBase}${viaLogin('/profile?tab=notify')}` : null;
     const mail = buildSummaryEmail({ lang, firstName: (u.first_name || '').trim(), items, settingsUrl, school });
     const logId = randomUUID();
     const queueId = randomUUID();

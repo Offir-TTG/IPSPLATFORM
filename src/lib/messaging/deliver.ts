@@ -175,6 +175,18 @@ export function clearSchoolCache(tenantId?: string) {
   else schoolCache.clear();
 }
 
+/**
+ * An email button opens a page of the portal (or the admin). Whoever isn't
+ * logged in on that device logs in first and then lands on that same page;
+ * someone already logged in goes straight there (the login page forwards).
+ * Public pages (enrollment links) and full addresses stay as they are.
+ */
+export function viaLogin(url: string | null | undefined): string | null | undefined {
+  if (!url || !url.startsWith('/') || url.startsWith('//')) return url;
+  if (/^\/(login|enroll|reset-password|auth)(\/|\?|$)/.test(url)) return url;
+  return '/login?next=' + encodeURIComponent(url);
+}
+
 function absoluteUrl(base: string, url: string | null | undefined): string | null {
   if (!url) return null;
   if (/^https?:\/\//i.test(url)) return url;
@@ -303,7 +315,7 @@ export async function deliverMessage(input: MessageInput, dbArg?: Db): Promise<D
       });
     }
 
-    const actionAbs = absoluteUrl(school.portalBase, input.actionUrl);
+    const actionAbs = absoluteUrl(school.portalBase, viaLogin(input.actionUrl));
     let emailQueueId: string | null = null;
     let sendAt: Date | null = null;
 
@@ -327,7 +339,7 @@ export async function deliverMessage(input: MessageInput, dbArg?: Db): Promise<D
     const { outcome, reason } = outcomeFor(decision, !!notificationId);
 
     if (decision.kind === 'send') {
-      const settingsUrl = input.always || input.source === 'team_alert' ? null : absoluteUrl(school.portalBase, '/profile?tab=notify');
+      const settingsUrl = input.always || input.source === 'team_alert' ? null : absoluteUrl(school.portalBase, viaLogin('/profile?tab=notify'));
       const mail =
         input.emailContent ??
         buildStandardEmail({
