@@ -125,7 +125,8 @@ export async function GET(request: NextRequest) {
 
     // Fetch payment intents to check for refunds
     const paymentIntentIds = allStripeInvoices
-      .map(inv => inv.payment_intent)
+      // A receipt invoice's money came through the card charge it names.
+      .map(inv => (inv.paid_out_of_band ? inv.metadata?.payment_intent_id : inv.payment_intent))
       .filter(Boolean) as string[];
 
     const paymentIntentsWithRefunds = new Map<string, { amount_refunded: number; refunds: any[] }>();
@@ -159,13 +160,13 @@ export async function GET(request: NextRequest) {
         inv.due_date * 1000 < Date.now();
 
       // Check for refunds on the payment intent
-      const piId = inv.payment_intent as string;
+      const piId = (inv.paid_out_of_band ? inv.metadata?.payment_intent_id : inv.payment_intent) as string;
       const refundInfo = piId ? paymentIntentsWithRefunds.get(piId) : null;
 
       // Determine status including refund states
       let status = isOverdue ? 'overdue' : inv.status;
       if (refundInfo) {
-        const totalAmount = inv.amount_paid / 100;
+        const totalAmount = (inv.paid_out_of_band ? inv.total : inv.amount_paid) / 100;
         const refundedAmount = refundInfo.amount_refunded;
 
         if (refundedAmount >= totalAmount) {
@@ -180,7 +181,10 @@ export async function GET(request: NextRequest) {
         number: inv.number || inv.id,
         status,
         amount_due: inv.amount_due / 100,
-        amount_paid: inv.amount_paid / 100,
+        // A receipt invoice (made after a card charge and marked paid out of
+        // band, before that was stopped) reports $0 paid: the money came in
+        // through the charge. Its total is what the client paid.
+        amount_paid: (inv.paid_out_of_band ? inv.total : inv.amount_paid) / 100,
         refund_amount: refundInfo?.amount_refunded || 0,
         currency: inv.currency.toUpperCase(),
         created: inv.created * 1000, // Convert to milliseconds
@@ -207,18 +211,25 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // The card receipt for each loose card payment, when Stripe has one.
-    for (const p of loose) {
+    // A payment that already has an older "receipt invoice" is shown by that
+    // invoice; don't list it twice.
+    const receipted = new Set(allStripeInvoices.map((inv) => inv.metadata?.payment_intent_id).filter(Boolean));
+    const unreceipted = loose.filter((p) => !p.payment_intent || !receipted.has(p.payment_intent));
+
+    // The card receipt (and the card) for each of them, when Stripe has one.
+    for (const p of unreceipted) {
       if (!p.payment_intent) continue;
       try {
         const pi: any = await stripe.paymentIntents.retrieve(p.payment_intent, { expand: ['latest_charge'] });
         const charge = pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
         if (charge?.receipt_url) p.hosted_invoice_url = charge.receipt_url;
+        const card = charge?.payment_method_details?.card;
+        if (card?.last4) p.method = `${BRANDS[card.brand] ?? card.brand} •••• ${card.last4}`;
       } catch {
         // No receipt link; the payment is still listed.
       }
     }
-    invoices = [...invoices, ...only(loose)];
+    invoices = [...invoices, ...only(unreceipted)];
 
     // Sort by created date (newest first)
     invoices.sort((a, b) => b.created - a.created);
@@ -238,14 +249,23 @@ return NextResponse.json({
   }
 }
 
-/** The client's paid payments with no invoice and no enrollment, shaped like an invoice row. */
+/**
+ * The client's paid payments that have no Stripe invoice, shaped like an
+ * invoice row: a card charged in the enrollment wizard or the portal (the
+ * charge is its own receipt), and payments with no enrollment ("Charge a
+ * card", off-schedule payments).
+ */
 async function loosePayments(userId: string) {
-  const { data } = await createAdminClient()
+  const db = createAdminClient();
+  const { data: own } = await db.from('enrollments').select('id, is_parent, product:products!enrollments_product_id_fkey(title)').eq('user_id', userId);
+  // A "parent" enrollment is paid by another account; it isn't this client's bill.
+  const mine = (own ?? []).filter((e: any) => !e.is_parent);
+  const titleOf = new Map(mine.map((e: any) => [e.id, (Array.isArray(e.product) ? e.product[0] : e.product)?.title ?? '']));
+  const ids = mine.map((e: any) => e.id);
+  const { data } = await db
     .from('payments')
-    .select('id, amount, currency, status, paid_at, created_at, refunded_amount, stripe_payment_intent_id, payment_method, metadata')
-    .eq('user_id', userId)
-    .is('enrollment_id', null)
-    .is('payment_schedule_id', null)
+    .select('id, enrollment_id, amount, currency, status, paid_at, created_at, refunded_amount, stripe_payment_intent_id, payment_method, metadata')
+    .or(ids.length ? `and(user_id.eq.${userId},enrollment_id.is.null),enrollment_id.in.(${ids.join(',')})` : `and(user_id.eq.${userId},enrollment_id.is.null)`)
     .is('stripe_invoice_id', null)
     .in('status', ['paid', 'succeeded', 'completed', 'refunded', 'partially_refunded']);
   return (data ?? []).map((p: any) => {
@@ -264,7 +284,7 @@ async function loosePayments(userId: string) {
       paid_at: at,
       invoice_pdf: null,
       hosted_invoice_url: null as string | null,
-      description: unlinkedTitle(p.metadata, 'תשלום'),
+      description: p.enrollment_id ? titleOf.get(p.enrollment_id) || 'תשלום' : unlinkedTitle(p.metadata, 'תשלום'),
       metadata: {} as Record<string, string>,
       payment_intent: (p.stripe_payment_intent_id as string | null) ?? null,
       method: paidWith(p),

@@ -555,69 +555,11 @@ async function handlePaymentIntentSucceeded(supabase: any, event: Stripe.Event, 
 
   console.log(`Payment succeeded for enrollment ${enrollment_id}: $${amount / 100}`);
 
-  // Create a receipt invoice in Stripe for this payment
-  try {
-    const { data: user } = await supabase
-      .from('users')
-      .select('stripe_customer_id, first_name, last_name')
-      .eq('id', enrollment.user_id)
-      .single();
-
-    // Charges made through an invoice already have one as their receipt.
-    const receiptCustomer = (paymentIntent.customer as string | null) || user?.stripe_customer_id;
-    if (receiptCustomer && !paymentIntent.invoice) {
-      const invoice = await stripe.invoices.create({
-        customer: receiptCustomer,
-        collection_method: 'charge_automatically',
-        auto_advance: false, // Don't auto-finalize
-        pending_invoice_items_behavior: 'exclude',
-        metadata: {
-          tenant_id,
-          enrollment_id,
-          schedule_id: schedule_id || '',
-          payment_type,
-          payment_intent_id: id,
-        },
-      }, { idempotencyKey: `receipt-invoice:${id}` });
-
-      await stripe.invoiceItems.create({
-        customer: receiptCustomer,
-        invoice: invoice.id,
-        amount: amount,
-        currency: currency,
-        description: metadata.product_title || metadata.product_name || `Payment ${payment_type}`,
-        metadata: {
-          tenant_id,
-          enrollment_id,
-          schedule_id: schedule_id || '',
-          payment_type,
-          payment_intent_id: id,
-        },
-      }, { idempotencyKey: `receipt-item:${id}` });
-
-      // Finalize and mark as paid (since payment already succeeded)
-      await stripe.invoices.finalizeInvoice(invoice.id);
-      await stripe.invoices.pay(invoice.id, {
-        paid_out_of_band: true, // Mark as paid outside of Stripe
-      });
-
-      console.log(`✓ Created receipt invoice ${invoice.number} for payment ${id}`);
-
-      // Save the invoice ID to payment_schedules for record-keeping
-      if (schedule_id) {
-        await supabase
-          .from('payment_schedules')
-          .update({ stripe_invoice_id: invoice.id })
-          .eq('id', schedule_id)
-          .eq('tenant_id', tenant_id);
-
-        console.log(`✓ Saved receipt invoice ID ${invoice.id} to payment schedule ${schedule_id}`);
-      }
-    }
-  } catch (invoiceError) {
-    // Don't fail the webhook if invoice creation fails
-    console.error('Error creating receipt invoice:', invoiceError);
-  }
+  // No "receipt invoice" after the charge. One used to be created here and
+  // marked paid out of band, which made Stripe record the same money a second
+  // time (a $29 charge showed as $58 income) and open a canceled payment for
+  // it. The charge itself is the one record; Stripe's card receipt is the
+  // client's receipt, and the portal lists the payment from our own records.
 
   // Trigger payment.completed event
   try {
