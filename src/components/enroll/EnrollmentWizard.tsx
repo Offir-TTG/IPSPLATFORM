@@ -2147,7 +2147,12 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
 
         return (
           <section className={ui.card}>
-            <h2 className={ui.title}>{t('enrollment.wizard.compact.payment.title', 'How would you like to pay?')}</h2>
+            {/* A question only when there is a choice of plans; otherwise a summary. */}
+            <h2 className={ui.title}>
+              {hasMultiplePlans
+                ? t('enrollment.wizard.compact.payment.title', 'How would you like to pay?')
+                : t('enrollment.wizard.compact.payment.titleSummary', 'Payment summary')}
+            </h2>
 
             {/* Multi-plan selection: one row per plan */}
             {hasMultiplePlans && (
