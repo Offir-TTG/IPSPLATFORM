@@ -2108,7 +2108,7 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
                   disabled={!emailValidated}
                   placeholder={t('enrollment.wizard.profile.address.placeholder', 'Start typing your address...')}
                   dir="ltr"
-                  className={`${ui.input} text-left [direction:ltr] [unicode-bidi:bidi-override] ${addressError ? ui.inputErr : ''}`}
+                  className={`${ui.input} text-left [direction:ltr] ${addressError ? ui.inputErr : ''}`}
                   style={{ direction: 'ltr', textAlign: 'left' }}
                   required
                 />

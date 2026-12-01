@@ -116,12 +116,19 @@ export function attachAddressAutocomplete(input: HTMLInputElement, onPick: (plac
   let timer: ReturnType<typeof setTimeout> | null = null;
   let query = 0;
 
+  // Addresses always read left to right, also on a Hebrew page.
   const list = document.createElement('div');
   list.setAttribute('role', 'listbox');
+  list.dir = 'ltr';
   list.style.cssText =
-    'position:fixed;z-index:9999;display:none;background:#fff;border:1px solid #e9e3f1;border-radius:10px;' +
-    'box-shadow:0 8px 24px rgba(34,26,46,.12);overflow:hidden;font-size:14px;color:#221a2e;max-height:260px;overflow-y:auto';
+    'position:fixed;z-index:9999;display:none;flex-direction:column;background:#fff;border:1px solid #e9e3f1;' +
+    'border-radius:14px;box-shadow:0 12px 32px rgba(34,26,46,.14);padding:6px;font-family:inherit;' +
+    'color:#221a2e;text-align:left;direction:ltr;max-height:320px;overflow-y:auto';
   document.body.appendChild(list);
+  const PIN =
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0Z"/>' +
+    '<circle cx="12" cy="10" r="3"/></svg>';
 
   const lib = async () => {
     if (places) return places;
@@ -142,11 +149,40 @@ export function attachAddressAutocomplete(input: HTMLInputElement, onPick: (plac
   const paint = () => {
     list.innerHTML = '';
     items.forEach((s, i) => {
+      const p = s.placePrediction;
+      // "14 Main Street" in bold, "Yonkers, NY, USA" under it.
+      const main = p?.mainText?.text ?? p?.text?.text ?? '';
+      const rest = p?.secondaryText?.text ?? '';
       const row = document.createElement('div');
       row.setAttribute('role', 'option');
-      row.textContent = s.placePrediction?.text?.text ?? '';
-      row.dir = 'auto';
-      row.style.cssText = `padding:9px 12px;cursor:pointer;${i === active ? 'background:#f1ebf8;' : ''}`;
+      row.setAttribute('aria-selected', String(i === active));
+      row.dir = 'ltr';
+      row.style.cssText =
+        'display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;cursor:pointer;direction:ltr;text-align:left;' +
+        (i === active ? 'background:#f1ebf8;' : '');
+      const icon = document.createElement('span');
+      icon.innerHTML = PIN;
+      icon.style.cssText =
+        'flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:#f4effa;color:#5b3a8e';
+      const words = document.createElement('span');
+      words.dir = 'ltr';
+      words.style.cssText = 'display:flex;flex-direction:column;align-items:flex-start;min-width:0;direction:ltr;text-align:left';
+      const b = document.createElement('b');
+      b.textContent = main;
+      b.style.cssText = 'font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+      words.appendChild(b);
+      if (rest) {
+        const small = document.createElement('span');
+        small.textContent = rest;
+        small.style.cssText = 'font-size:12.5px;color:#73698a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        words.appendChild(small);
+      }
+      row.append(icon, words);
+      row.addEventListener('mouseenter', () => {
+        if (active === i) return;
+        active = i;
+        paint();
+      });
       // mousedown, not click: it runs before the input loses focus.
       row.addEventListener('mousedown', (e) => {
         e.preventDefault();
@@ -155,8 +191,13 @@ export function attachAddressAutocomplete(input: HTMLInputElement, onPick: (plac
       list.appendChild(row);
     });
     if (items.length) {
+      // Google asks for its name beside suggestions shown without a map.
+      const by = document.createElement('div');
+      by.textContent = 'Powered by Google';
+      by.style.cssText = 'padding:6px 10px 2px;font-size:11px;color:#a59cb8;text-align:right';
+      list.appendChild(by);
       place();
-      list.style.display = 'block';
+      list.style.display = 'flex';
     } else hide();
   };
   const choose = async (i: number) => {
@@ -202,7 +243,7 @@ export function attachAddressAutocomplete(input: HTMLInputElement, onPick: (plac
     timer = setTimeout(() => void suggest(), 250);
   };
   const onKey = (e: KeyboardEvent) => {
-    if (list.style.display !== 'block') return;
+    if (list.style.display === 'none') return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       active = (active + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
@@ -213,9 +254,13 @@ export function attachAddressAutocomplete(input: HTMLInputElement, onPick: (plac
     } else if (e.key === 'Escape') hide();
   };
   const onBlur = () => setTimeout(hide, 150);
-  const onMove = () => list.style.display === 'block' && place();
+  const onMove = () => list.style.display !== 'none' && place();
 
   input.setAttribute('autocomplete', 'off');
+  // The address field reads left to right too, on a Hebrew page as well.
+  input.dir = 'ltr';
+  input.style.direction = 'ltr';
+  input.style.textAlign = 'left';
   input.addEventListener('input', onInput);
   input.addEventListener('keydown', onKey);
   input.addEventListener('blur', onBlur);
