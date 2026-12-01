@@ -484,9 +484,9 @@ export async function POST(
           .select('stripe_payment_intent_id')
           .eq('enrollment_id', enrollment.id)
           .eq('status', 'paid')
-          .order('due_date', { ascending: true }) // Get the first payment
+          .order('scheduled_date', { ascending: true }) // Get the first payment (payment_schedules has no due_date)
           .limit(1)
-          .single();
+          .maybeSingle();
 
         if (depositSchedule?.stripe_payment_intent_id) {
           console.log('[Enrollment Complete] Found paid payment intent:', depositSchedule.stripe_payment_intent_id);
@@ -583,9 +583,9 @@ export async function POST(
             .select('stripe_payment_intent_id')
             .eq('enrollment_id', enrollment.id)
             .eq('status', 'paid')
-            .order('due_date', { ascending: true }) // Get the first payment
+            .order('scheduled_date', { ascending: true }) // Get the first payment (payment_schedules has no due_date)
             .limit(1)
-            .single();
+            .maybeSingle();
 
           if (depositSchedule?.stripe_payment_intent_id) {
             console.log('[Enrollment Complete] Found paid payment intent:', depositSchedule.stripe_payment_intent_id);
@@ -677,6 +677,18 @@ export async function POST(
         { error: 'Failed to activate enrollment' },
         { status: 500 }
       );
+    }
+
+    // The card saved while paying belongs to the enrollment's Stripe customer.
+    // If the account still has none (e.g. the charge was found another way),
+    // take that one, so the portal shows the saved card and later payments
+    // can use it.
+    if ((enrollment as any).stripe_customer_id) {
+      await supabase
+        .from('users')
+        .update({ stripe_customer_id: (enrollment as any).stripe_customer_id })
+        .eq('id', userId)
+        .is('stripe_customer_id', null);
     }
 
     // Child coaching opened for a parent who had no account: the account

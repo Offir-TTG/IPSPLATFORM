@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { createClient, createAdminClient } from '@/lib/supabase/server';
 import Stripe from 'stripe';
 import { getStripeClient } from '@/lib/payments/getStripeClient';
 
@@ -46,6 +46,27 @@ export async function GET() {
 
     // Get Stripe instance with tenant-specific credentials
     const stripe = await getStripeInstance(userData.tenant_id);
+
+    // The card saved while enrolling belongs to the enrollment's Stripe
+    // customer. An account that was never linked to it (a bug at the end of
+    // the enrollment, now fixed) takes it from its own latest enrollment, so
+    // the card shows here and adding or changing a card uses the same one.
+    if (!userData.stripe_customer_id) {
+      const admin = createAdminClient();
+      const { data: withCustomer } = await admin
+        .from('enrollments')
+        .select('stripe_customer_id')
+        .eq('user_id', user.id)
+        .eq('tenant_id', userData.tenant_id)
+        .not('stripe_customer_id', 'is', null)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (withCustomer?.stripe_customer_id) {
+        userData.stripe_customer_id = withCustomer.stripe_customer_id;
+        await admin.from('users').update({ stripe_customer_id: withCustomer.stripe_customer_id }).eq('id', user.id).is('stripe_customer_id', null);
+      }
+    }
 
     if (!userData?.stripe_customer_id) {
       console.log('[PaymentMethods API] User has no Stripe customer ID - returning empty list');
