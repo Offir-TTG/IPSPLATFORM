@@ -538,3 +538,21 @@ html.ips-embedded,
 html.ips-embedded body { background: transparent !important; }
 html.ips-embedded .tsqd-open-btn-container,
 html.ips-embedded .tsqd-main-panel { display: none !important; }
+
+/* iPhone Safari zooms the page in when a field with text under 16px is
+   tapped, and stays zoomed, so the page looks cut off. On phone-size
+   screens every text field uses 16px; larger screens keep their design. */
+@media (max-width: 639px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* The phone field's country chooser is an invisible list laid over the flag;
+   its option text must stay inside that small box (with 16px text it spilled
+   out and made the page wider than a phone screen). */
+.PhoneInputCountry {
+  overflow: hidden;
+}

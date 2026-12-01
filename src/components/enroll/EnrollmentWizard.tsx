@@ -1650,7 +1650,7 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
   };
 
   const ui = {
-    card: 'wizard-step-card grid gap-3 rounded-2xl border border-[#e9e3f1] bg-white p-4 text-[#221a2e]',
+    card: 'wizard-step-card grid grid-cols-[minmax(0,1fr)] gap-3 rounded-2xl border border-[#e9e3f1] bg-white p-4 text-[#221a2e]',
     title: 'wizard-step-title m-0 text-lg font-semibold',
     sub: 'm-0 -mt-2 text-[13.5px] text-[#73698a]',
     field: 'grid min-w-0 gap-1',
@@ -2423,7 +2423,7 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
   if (error) {
     return (
       <div className={embedded ? 'py-2' : 'min-h-screen bg-[#f6f3fa] px-4 py-6 sm:py-10'} dir={direction}>
-        <section className="mx-auto grid w-full max-w-[640px] gap-3 rounded-2xl border border-[#e9e3f1] bg-white p-4 text-[#221a2e]">
+        <section className="mx-auto grid w-full max-w-[640px] grid-cols-[minmax(0,1fr)] gap-3 rounded-2xl border border-[#e9e3f1] bg-white p-4 text-[#221a2e]">
           <h1 className="m-0 text-lg font-semibold text-[#b3392f]">
             {t('enrollment.wizard.error.title', 'Error')}
           </h1>
@@ -2514,7 +2514,7 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
         </header>
       )}
       <div className={`wizard-root ${embedded ? 'wizard-embedded' : 'min-h-[calc(100dvh-49px)] bg-[#f6f3fa] px-4 py-4 sm:py-8'}`} dir={direction}>
-        <div className="wizard-inner mx-auto grid w-full min-w-0 max-w-[640px] gap-3 text-[#221a2e]">
+        <div className="wizard-inner mx-auto grid w-full min-w-0 max-w-[640px] grid-cols-[minmax(0,1fr)] gap-3 text-[#221a2e]">
           {/* What is being enrolled in */}
           <div className="wizard-summary flex items-center gap-3 rounded-[14px] border border-[#e9e3f1] bg-white px-3 py-2.5">
             {summaryExtra.imageUrl ? (
