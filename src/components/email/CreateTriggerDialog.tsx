@@ -271,11 +271,6 @@ export function CreateTriggerDialog({
       description: t('triggers.event.enrollment_created_desc', 'When a new enrollment is created'),
     },
     {
-      value: 'enrollment.completed',
-      label: t('triggers.event.enrollment_completed', 'Enrollment Completed'),
-      description: t('triggers.event.enrollment_completed_desc', 'When user completes enrollment wizard'),
-    },
-    {
       value: 'payment.completed',
       label: t('triggers.event.payment_completed', 'Payment Completed'),
       description: t('triggers.event.payment_completed_desc', 'When payment succeeds'),

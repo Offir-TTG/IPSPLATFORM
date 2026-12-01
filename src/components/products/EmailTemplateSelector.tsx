@@ -18,10 +18,10 @@ interface EmailTemplate {
 interface EmailTemplateSelectorProps {
   invitationTemplateKey?: string;
   confirmationTemplateKey?: string;
-  reminderTemplateKey?: string;
   onInvitationTemplateChange: (key: string | undefined) => void;
   onConfirmationTemplateChange: (key: string | undefined) => void;
-  onReminderTemplateChange: (key: string | undefined) => void;
+  /** The confirmation is required: the reason shown when none is chosen. */
+  confirmationError?: string | null;
   t: (key: string, fallback: string) => string;
   direction?: 'ltr' | 'rtl';
 }
@@ -29,10 +29,9 @@ interface EmailTemplateSelectorProps {
 export function EmailTemplateSelector({
   invitationTemplateKey,
   confirmationTemplateKey,
-  reminderTemplateKey,
   onInvitationTemplateChange,
   onConfirmationTemplateChange,
-  onReminderTemplateChange,
+  confirmationError,
   t,
   direction = 'ltr',
 }: EmailTemplateSelectorProps) {
@@ -196,24 +195,19 @@ export function EmailTemplateSelector({
           </p>
         </div>
 
-        {/* Enrollment Confirmation Template */}
+        {/* Enrollment Confirmation Template: required; sent the moment the client finishes enrolling. */}
         <div className="space-y-2">
           <Label htmlFor="confirmation-template" suppressHydrationWarning>
-            {t('products.email_templates.confirmation_label', 'Enrollment Confirmation Template')}
+            {t('products.email_templates.confirmation_label', 'Enrollment Confirmation Template')} *
           </Label>
           <Select
-            value={confirmationTemplateKey || 'default'}
-            onValueChange={(value) => onConfirmationTemplateChange(value === 'default' ? undefined : value)}
+            value={confirmationTemplateKey || undefined}
+            onValueChange={(value) => onConfirmationTemplateChange(value || undefined)}
           >
-            <SelectTrigger id="confirmation-template">
-              <SelectValue />
+            <SelectTrigger id="confirmation-template" className={confirmationError ? 'border-red-500' : undefined} aria-invalid={!!confirmationError}>
+              <SelectValue placeholder={t('products.email_templates.choose', 'Choose a template')} />
             </SelectTrigger>
             <SelectContent dir={direction} className={isRtl ? 'text-right' : 'text-left'}>
-              <SelectItem value="default">
-                <span suppressHydrationWarning>
-                  {t('products.email_templates.use_default', 'Use Default Template')}
-                </span>
-              </SelectItem>
               {templates.map((template) => (
                 <SelectItem key={template.template_key} value={template.template_key}>
                   <span>{getTemplateName(template)}</span>
@@ -221,38 +215,9 @@ export function EmailTemplateSelector({
               ))}
             </SelectContent>
           </Select>
+          {confirmationError && <p className="text-sm font-medium text-red-700 dark:text-red-400">{confirmationError}</p>}
           <p className="text-xs text-muted-foreground" suppressHydrationWarning>
             {t('products.email_templates.confirmation_help', 'Template sent when user completes enrollment')}
-          </p>
-        </div>
-
-        {/* Enrollment Reminder Template */}
-        <div className="space-y-2">
-          <Label htmlFor="reminder-template" suppressHydrationWarning>
-            {t('products.email_templates.reminder_label', 'Enrollment Reminder Template')}
-          </Label>
-          <Select
-            value={reminderTemplateKey || 'default'}
-            onValueChange={(value) => onReminderTemplateChange(value === 'default' ? undefined : value)}
-          >
-            <SelectTrigger id="reminder-template">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent dir={direction} className={isRtl ? 'text-right' : 'text-left'}>
-              <SelectItem value="default">
-                <span suppressHydrationWarning>
-                  {t('products.email_templates.use_default', 'Use Default Template')}
-                </span>
-              </SelectItem>
-              {templates.map((template) => (
-                <SelectItem key={template.template_key} value={template.template_key}>
-                  <span>{getTemplateName(template)}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <p className="text-xs text-muted-foreground" suppressHydrationWarning>
-            {t('products.email_templates.reminder_help', 'Template for reminders about incomplete enrollments')}
           </p>
         </div>
 

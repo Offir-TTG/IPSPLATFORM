@@ -662,29 +662,8 @@ export const CATALOG: CatalogEvent[] = [
     ],
     seed: 'off',
   },
-  {
-    key: 'enrollment.completed',
-    area: 'enrollment',
-    category: 'enrollment',
-    timing: 'on',
-    source: 'poll',
-    audience: 'client',
-    name: { he: 'ההרשמה הושלמה', en: 'Enrollment finished' },
-    when: { he: 'ברוכים הבאים, מיד בסוף ההרשמה.', en: 'A welcome, right after enrolling.' },
-    anchor: { he: 'מהרגע שההרשמה הושלמה', en: 'from the enrollment' },
-    stops: [STOP_MANUAL],
-    placeholders: [P.name, P.product],
-    actions: [A.portal],
-    steps: [
-      {
-        offset: 0,
-        action: 'portal',
-        title: { he: 'ברוכים הבאים ל{מוצר}', en: 'Welcome to {product}' },
-        body: { he: '<p>שלום {שם},</p><p>ההרשמה ל{מוצר} הושלמה. כל מה שצריך מחכה באזור האישי.</p>', en: '<p>Hi {name},</p><p>Your enrollment in {product} is complete. Everything you need is in your account.</p>' },
-      },
-    ],
-    seed: 'draft',
-  },
+  // "Enrollment finished" is not here: each product's confirmation email
+  // (Product → Emails, required) is sent the moment the client finishes.
 
   // ======================= Assignments and achievements =======================
   {

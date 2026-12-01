@@ -592,30 +592,8 @@ export const SOURCES: Record<string, SourceDef> = {
     },
   },
 
-  'enrollment.completed': {
-    async find({ db, tenantId, since }) {
-      const { data } = await db
-        .from('enrollments')
-        .select('id, user_id, product_id, enrolled_at, product:products!enrollments_product_id_fkey(title)')
-        .eq('tenant_id', tenantId)
-        .eq('status', 'active')
-        .not('enrolled_at', 'is', null)
-        .gte('enrolled_at', since.toISOString());
-      return (data ?? [])
-        .filter((e: any) => e.user_id)
-        .map((e: any) => ({
-          subjectType: 'enrollment',
-          subjectId: e.id,
-          userId: e.user_id,
-          anchorAt: new Date(e.enrolled_at),
-          productId: e.product_id,
-          context: { product: one<any>(e.product)?.title ?? '', enrollmentId: e.id },
-        }));
-    },
-    async check() {
-      return { stop: null };
-    },
-  },
+  // "Enrollment finished" is not an automatic message: the product's own
+  // confirmation email is sent when the client finishes (lib/enroll/confirmationEmail).
 
   'assignment.due': {
     async find({ db, tenantId, now, until }) {

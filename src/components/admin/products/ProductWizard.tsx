@@ -84,6 +84,7 @@ const ERROR_STEP: Record<string, StepId> = {
   future_date: 'pricing',
   future_applies: 'pricing',
   signature_template_id: 'integrations',
+  confirmation_template: 'emails',
 };
 
 /**
@@ -240,6 +241,11 @@ export function ProductWizard({ product, onSave, t }: {
       }
       // A future price on a new membership is checked before moving on, like any field.
       Object.assign(errors, futureCheck.current());
+    } else if (activeTab === 'emails') {
+      // The confirmation email is required: it is sent when the client finishes enrolling.
+      if (!currentFormData.enrollment_confirmation_template_key) {
+        errors.confirmation_template = t('products.validation.confirmation_required', 'Choose the confirmation email the client gets when they finish enrolling.');
+      }
     } else if (activeTab === 'integrations') {
       // Integrations validation
       if (currentFormData.requires_signature && !currentFormData.signature_template_id) {
@@ -463,6 +469,11 @@ export function ProductWizard({ product, onSave, t }: {
 
     // Validation - Future price (new subscription products)
     if (!product && isSubscription) Object.assign(errors, checkFuturePrice(futurePrice, membershipPrice, t));
+
+    // Validation - Emails: the confirmation email is required.
+    if (!formData.enrollment_confirmation_template_key) {
+      errors.confirmation_template = t('products.validation.confirmation_required', 'Choose the confirmation email the client gets when they finish enrolling.');
+    }
 
     // Validation - Integrations
     if (formData.requires_signature && !formData.signature_template_id) {
@@ -1087,10 +1098,12 @@ export function ProductWizard({ product, onSave, t }: {
           <EmailTemplateSelector
             invitationTemplateKey={formData.enrollment_invitation_template_key}
             confirmationTemplateKey={formData.enrollment_confirmation_template_key}
-            reminderTemplateKey={formData.enrollment_reminder_template_key}
             onInvitationTemplateChange={(key) => setFormData({ ...formData, enrollment_invitation_template_key: key })}
-            onConfirmationTemplateChange={(key) => setFormData({ ...formData, enrollment_confirmation_template_key: key })}
-            onReminderTemplateChange={(key) => setFormData({ ...formData, enrollment_reminder_template_key: key })}
+            onConfirmationTemplateChange={(key) => {
+              setFormData({ ...formData, enrollment_confirmation_template_key: key });
+              if (key && validationErrors.confirmation_template) setValidationErrors((x) => ({ ...x, confirmation_template: '' }));
+            }}
+            confirmationError={validationErrors.confirmation_template || null}
             t={t}
             direction={direction}
           />

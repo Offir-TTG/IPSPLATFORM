@@ -32,14 +32,16 @@ export interface SendTemplateEmailOptions {
 export async function getEmailTemplate(
   templateKey: string,
   tenantId: string,
-  language: EmailLanguage = 'en'
+  language: EmailLanguage = 'en',
+  /** A client to read with (the admin client where there is no signed-in user); else the request's. */
+  db?: any
 ): Promise<{
   template: EmailTemplate | null;
   version: EmailTemplateVersion | null;
   error?: string;
 }> {
   try {
-    const supabase = await createClient();
+    const supabase = db ?? (await createClient());
 
     // Fetch template
     const { data: template, error: templateError } = await supabase
@@ -106,9 +108,11 @@ export async function queueEmail(options: {
   triggerEvent?: string;
   cc?: string[];
   bcc?: string[];
+  /** A client to write with (the admin client where there is no signed-in user); else the request's. */
+  db?: any;
 }): Promise<{ id: string } | { error: string }> {
   try {
-    const supabase = await createClient();
+    const supabase = options.db ?? (await createClient());
 
     const { data, error } = await supabase
       .from('email_queue')
@@ -149,7 +153,13 @@ export async function queueEmail(options: {
  * This is the main function to use for sending templated emails
  */
 export async function sendTemplateEmail(
-  options: SendTemplateEmailOptions
+  options: SendTemplateEmailOptions,
+  /**
+   * A client to read the template and write the queue with: the admin client
+   * where nobody is signed in (e.g. the end of a guest enrollment), so the
+   * template is found and the email is marked sent (not sent again later).
+   */
+  db?: any
 ): Promise<EmailJobResult> {
   try {
     const {
@@ -168,7 +178,8 @@ export async function sendTemplateEmail(
     const { template, version, error: fetchError } = await getEmailTemplate(
       templateKey,
       tenantId,
-      language
+      language,
+      db
     );
 
     if (fetchError || !template || !version) {
@@ -228,6 +239,7 @@ export async function sendTemplateEmail(
       triggerType: 'api',
       cc: Array.isArray(cc) ? cc : cc ? [cc] : undefined,
       bcc: Array.isArray(bcc) ? bcc : bcc ? [bcc] : undefined,
+      db,
     });
 
     if ('error' in queueResult) {
@@ -251,7 +263,7 @@ export async function sendTemplateEmail(
 
       // Update queue status
       if (sendResult.success) {
-        const supabase = await createClient();
+        const supabase = db ?? (await createClient());
         await supabase
           .from('email_queue')
           .update({
@@ -261,7 +273,7 @@ export async function sendTemplateEmail(
           })
           .eq('id', queueResult.id);
       } else {
-        const supabase = await createClient();
+        const supabase = db ?? (await createClient());
         await supabase
           .from('email_queue')
           .update({

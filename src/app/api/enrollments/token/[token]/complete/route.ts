@@ -9,6 +9,7 @@ import { attachPendingChild } from '@/lib/family/coachingEnrollment';
 import { clubLandingFor } from '@/lib/payments/clubLanding';
 import { NEW_CLIENT_ROLE } from '@/lib/auth/roles';
 import { isClaimableAccount } from '@/lib/enroll/claimableAccount';
+import { sendEnrollmentConfirmation } from '@/lib/enroll/confirmationEmail';
 
 // Creates the account and talks to Stripe, contacts and email in one request;
 // the short default limit could cut it off halfway at busy times.
@@ -698,6 +699,9 @@ export async function POST(
     if (!childLink.ok) {
       console.error('[Enrollment Complete] Child not linked:', enrollment.id, childLink.error);
     }
+
+    // The product's confirmation email, right away (once per enrollment).
+    await sendEnrollmentConfirmation(supabase, { enrollmentId: enrollment.id, origin: request.nextUrl.origin });
 
     // Trigger enrollment.completed event
     try {
