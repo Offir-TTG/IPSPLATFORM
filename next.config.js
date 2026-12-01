@@ -46,6 +46,11 @@ const nextConfig = {
   // frame them, which stops click-jacking.
   async headers() {
     return [
+      // UAT (uat-portal.iparentingschool.com) and other Vercel previews are
+      // open to anyone with the address: search engines must never index them.
+      ...(process.env.VERCEL && process.env.VERCEL_ENV !== 'production'
+        ? [{ source: '/:path*', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] }]
+        : []),
       {
         // Every page except the signing return page (below).
         source: '/((?!enroll/signing-return).*)',

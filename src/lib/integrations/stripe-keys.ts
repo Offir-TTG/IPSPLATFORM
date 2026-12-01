@@ -11,7 +11,7 @@ export const STRIPE_KEY_FIELDS = ['secret_key', 'publishable_key', 'webhook_secr
 /** Where Stripe sends its events for each tab. */
 export const STRIPE_WEBHOOK_URL: Record<StripeMode, string> = {
   live: 'https://portal.iparentingschool.com/api/webhooks/stripe',
-  test: 'https://ipsplatform-git-uat-ips-platform.vercel.app/api/webhooks/stripe',
+  test: 'https://uat-portal.iparentingschool.com/api/webhooks/stripe',
 };
 
 /** The prefixes a field accepts in a tab, or null when any value goes. */
