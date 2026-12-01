@@ -88,6 +88,20 @@ export class DocuSignClient {
         'Authorization',
         `Bearer ${results.body.access_token}`
       );
+
+      // Each production account lives on its own DocuSign server (na2, na3,
+      // eu…), which the fixed "Production" address doesn't know. DocuSign
+      // says which one; use it, and keep the saved address if it can't.
+      try {
+        const info = await this.apiClient.getUserInfo(results.body.access_token);
+        const account = (info?.accounts ?? []).find((a: any) => a.accountId === this.accountId);
+        if (account?.baseUri) {
+          this.basePath = `${String(account.baseUri).replace(/\/+$/, '')}/restapi`;
+          this.apiClient.setBasePath(this.basePath);
+        }
+      } catch (lookupError) {
+        console.error('DocuSign account server lookup failed; using the saved address', lookupError);
+      }
     } catch (error) {
       console.error('DocuSign authentication failed:', error);
       throw new Error('Failed to authenticate with DocuSign');

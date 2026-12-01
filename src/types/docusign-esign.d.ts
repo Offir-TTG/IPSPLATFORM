@@ -10,6 +10,7 @@ declare module 'docusign-esign' {
       expiresIn: number
     ): Promise<any>;
     addDefaultHeader(key: string, value: string): void;
+    getUserInfo(accessToken: string): Promise<{ accounts?: { accountId: string; baseUri?: string; isDefault?: string | boolean }[] }>;
   }
 
   class EnvelopesApi {
