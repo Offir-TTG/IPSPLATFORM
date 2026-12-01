@@ -79,7 +79,7 @@ export async function POST(request: NextRequest) {
     // A visitor who isn't logged in: the enrollment is made only once they
     // gave their details (Continue on the wizard's details step), so opening
     // the product link and leaving leaves nothing behind.
-    let guestProfile: { first_name: string; last_name: string; email: string; phone: string; address: string } | null = null;
+    let guestProfile: Record<string, string | null> | null = null;
     if (!userId) {
       const p = body?.profile ?? {};
       const clean = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 300) : '');
@@ -90,7 +90,11 @@ export async function POST(request: NextRequest) {
         phone: clean(p.phone),
         address: clean(p.address),
       };
-      if (Object.values(guestProfile).some((v) => !v) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestProfile.email)) {
+      const required = Object.values(guestProfile);
+      // The address's parts from the address search (street, city, region,
+      // postal code, country), kept for the client record and CRM contact.
+      for (const part of ['address_line1', 'city', 'region', 'postal_code', 'country']) guestProfile[part] = clean(p[part]) || null;
+      if (required.some((v) => !v) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(guestProfile.email))) {
         return NextResponse.json({ error: 'Your details are required', code: 'details_required' }, { status: 400 });
       }
       // An account in use logs in instead (a never-used client account goes on).
@@ -107,7 +111,7 @@ export async function POST(request: NextRequest) {
         .is('user_id', null)
         .is('child_id', null)
         .in('status', OPEN_STATUSES as unknown as string[])
-        .eq('wizard_profile_data->>email', guestProfile.email)
+        .eq('wizard_profile_data->>email', String(guestProfile.email))
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();

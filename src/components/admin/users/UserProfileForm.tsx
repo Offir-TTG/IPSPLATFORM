@@ -21,7 +21,7 @@ import PhoneInput, { isValidPhoneNumber } from 'react-phone-number-input';
 import 'react-phone-number-input/style.css';
 import '@/styles/phone-input.css';
 import '@/styles/google-places.css';
-import { loadGoogleMapsScript } from '@/lib/address/googleMaps';
+import { attachAddressAutocomplete, loadGoogleMapsScript } from '@/lib/address/googleMaps';
 import { NEW_CLIENT_ROLE, isClientRole } from '@/lib/auth/roles';
 
 // Schema matches the actual users table structure. Phone uses E.164
@@ -220,31 +220,17 @@ export function UserProfileForm({
     if (!googleMapsLoaded) return;
     if (typeof window === 'undefined' || !window.google?.maps?.places) return;
 
-    let ac: any;
+    // Address suggestions from Places API (New), as in the enrollment wizard.
+    let detach: (() => void) | null = null;
     try {
-      ac = new window.google.maps.places.Autocomplete(addressInputEl, {
-        fields: ['formatted_address', 'name', 'address_components', 'geometry'],
-      });
-      console.log('[UserProfileForm] Autocomplete attached (stable effect)');
-
-      ac.addListener('place_changed', () => {
-        const place = ac.getPlace();
-        const formatted = place?.formatted_address ?? '';
-        if (!formatted) return;
-        // Plain React setState — exactly the wizard's pattern.
-        setAddressValue(formatted);
+      detach = attachAddressAutocomplete(addressInputEl, (place) => {
+        if (place.formatted_address) setAddressValue(place.formatted_address);
       });
     } catch (err) {
       console.error('[UserProfileForm] Google Places autocomplete init failed:', err);
     }
 
-    return () => {
-      if (ac && window.google?.maps?.event) {
-        try {
-          window.google.maps.event.clearInstanceListeners(ac);
-        } catch {}
-      }
-    };
+    return () => detach?.();
   }, [addressInputEl, googleMapsLoaded]);
 
   const discard = () => {

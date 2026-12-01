@@ -12,6 +12,7 @@ import { supabase } from '@/lib/supabase/client';
 import PhoneInput, { isValidPhoneNumber } from 'react-phone-number-input';
 import 'react-phone-number-input/style.css';
 import { toast } from 'sonner';
+import { attachAddressAutocomplete } from '@/lib/address/googleMaps';
 
 // Extend Window interface for Google Maps
 declare global {
@@ -540,7 +541,14 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
           last_name: enrollment.wizard_profile_data.last_name || '',
           email: enrollment.wizard_profile_data.email || '',
           phone: enrollment.wizard_profile_data.phone || '',
-          address: enrollment.wizard_profile_data.address || ''
+          address: enrollment.wizard_profile_data.address || '',
+          // The address's parts from the address search, kept for the client
+          // record and CRM contact (city, region, postal code, country).
+          address_line1: (enrollment.wizard_profile_data as any).address_line1 ?? null,
+          city: (enrollment.wizard_profile_data as any).city ?? null,
+          region: (enrollment.wizard_profile_data as any).region ?? null,
+          postal_code: (enrollment.wizard_profile_data as any).postal_code ?? null,
+          country: (enrollment.wizard_profile_data as any).country ?? null,
         };
 
         // Check if profile is FULLY complete (all required fields filled)
@@ -705,19 +713,10 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
     }
 
     try {
-      // Clear any existing autocomplete
-      if (autocompleteRef.current) {
-        window.google.maps.event.clearInstanceListeners(autocompleteRef.current);
-        autocompleteRef.current = null;
-      }
-
-      autocompleteRef.current = new window.google.maps.places.Autocomplete(addressInputRef.current, {
-        fields: ['formatted_address', 'name', 'address_components', 'geometry']
-      });
-
-      autocompleteRef.current.addListener('place_changed', () => {
-        const place = autocompleteRef.current?.getPlace();
-
+      // Address suggestions from Places API (New); the old widget can't be
+      // turned on for new Google projects.
+      autocompleteRef.current?.();
+      autocompleteRef.current = attachAddressAutocomplete(addressInputRef.current, (place) => {
         if (place && place.formatted_address) {
           // Parse the structured address components so the admin
           // CRM can show each part as its own field (city, region,
@@ -746,9 +745,8 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
     }
 
     return () => {
-      if (autocompleteRef.current && typeof window.google !== 'undefined') {
-        window.google.maps.event.clearInstanceListeners(autocompleteRef.current);
-      }
+      autocompleteRef.current?.();
+      autocompleteRef.current = null;
     };
   }, [currentStep, googleMapsLoaded]);
 
