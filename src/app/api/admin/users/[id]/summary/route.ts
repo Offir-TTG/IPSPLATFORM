@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
+import { getUserActivity } from '@/lib/users/user-activity';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,7 +47,8 @@ export async function GET(
 
     // get_user_summary counts only payments tied to an enrollment. Money taken
     // with no enrollment ("Charge a card", an off-schedule payment) is added here.
-    const { data: loose } = await createAdminClient()
+    const admin = createAdminClient();
+    const { data: loose } = await admin
       .from('payments')
       .select('amount, refunded_amount')
       .eq('user_id', params.id)
@@ -54,6 +56,11 @@ export async function GET(
       .in('status', ['paid', 'partially_refunded']);
     const looseSpend = (loose ?? []).reduce((sum: number, p: any) => sum + Number(p.amount || 0) - Number(p.refunded_amount || 0), 0);
     if (looseSpend) data.lifetime_spend = Math.round((Number(data.lifetime_spend || 0) + looseSpend) * 100) / 100;
+
+    // Whether the drawer offers "Delete user": only with no activity at all,
+    // never for yourself or a platform super-admin.
+    const activity = await getUserActivity(admin, params.id);
+    data.deletable = activity.deletable && params.id !== user.id && data.user.role !== 'super_admin';
 
     return NextResponse.json(data);
   } catch (error) {

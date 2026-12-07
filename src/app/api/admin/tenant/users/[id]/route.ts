@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { getCurrentTenant } from '@/lib/tenant/detection';
 import { NEW_CLIENT_ROLE } from '@/lib/auth/roles';
+import { getUserActivity } from '@/lib/users/user-activity';
 
 export const dynamic = 'force-dynamic';
 
@@ -125,6 +126,117 @@ export async function GET(
     console.error('Get user details error:', error);
     return NextResponse.json(
       { success: false, error: 'An error occurred while fetching user details' },
+      { status: 500 }
+    );
+  }
+}
+
+// DELETE /api/admin/tenant/users/[id] - Delete a user who has no activity.
+// Anyone with enrollments, payments, attendance and so on is deactivated
+// instead (see getUserActivity), so their history is never lost.
+export async function DELETE(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const supabase = await createClient();
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const tenant = await getCurrentTenant(request);
+    if (!tenant) {
+      return NextResponse.json({ success: false, error: 'Tenant not found' }, { status: 404 });
+    }
+
+    const { data: tenantUser } = await supabase
+      .from('tenant_users')
+      .select('role')
+      .eq('tenant_id', tenant.id)
+      .eq('user_id', user.id)
+      .single();
+    if (!tenantUser || !['owner', 'admin'].includes(tenantUser.role)) {
+      return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
+    }
+
+    if (id === user.id) {
+      return NextResponse.json({ success: false, error: 'You cannot delete your own account' }, { status: 400 });
+    }
+
+    // Same RLS reason as GET: other users' rows need the admin client.
+    const adminClient = createAdminClient();
+
+    const { data: targetTenantUser } = await adminClient
+      .from('tenant_users')
+      .select('id, role')
+      .eq('tenant_id', tenant.id)
+      .eq('user_id', id)
+      .maybeSingle();
+    if (!targetTenantUser) {
+      return NextResponse.json({ success: false, error: 'User not found in this tenant' }, { status: 404 });
+    }
+
+    const { data: target } = await adminClient
+      .from('users')
+      .select('email, first_name, last_name, role')
+      .eq('id', id)
+      .maybeSingle();
+    if (target?.role === 'super_admin' || targetTenantUser.role === 'owner') {
+      return NextResponse.json({ success: false, error: 'This account cannot be deleted' }, { status: 400 });
+    }
+
+    const activity = await getUserActivity(adminClient, id);
+    if (!activity.deletable) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `This user has activity (${activity.found.map((f) => f.label).join(', ')}). Deactivate them instead.`,
+          found: activity.found,
+        },
+        { status: 409 }
+      );
+    }
+
+    // Profile first: if the database still finds something that points to this
+    // user, it refuses here and the sign-in is left untouched.
+    const { error: profileError } = await adminClient.from('users').delete().eq('id', id);
+    if (profileError) {
+      console.error('Delete user profile error:', profileError);
+      return NextResponse.json(
+        { success: false, error: 'This user still has records in the system. Deactivate them instead.' },
+        { status: 409 }
+      );
+    }
+    await adminClient.from('tenant_users').delete().eq('tenant_id', tenant.id).eq('user_id', id);
+
+    const { error: authError } = await adminClient.auth.admin.deleteUser(id);
+    if (authError && !/not found/i.test(authError.message)) {
+      console.error('Delete auth user error:', authError);
+    }
+
+    await supabase.from('audit_events').insert({
+      user_id: user.id,
+      event_type: 'DELETE',
+      event_category: 'USER_MANAGEMENT',
+      resource_type: 'users',
+      resource_id: id,
+      action: 'Deleted user',
+      description: `Deleted user ${target?.email ?? id} (no activity)`,
+      old_values: target ?? null,
+      risk_level: 'medium',
+      metadata: { target_user_email: target?.email ?? null },
+    });
+
+    return NextResponse.json({ success: true, message: 'User deleted' });
+  } catch (error) {
+    console.error('Delete user error:', error);
+    return NextResponse.json(
+      { success: false, error: 'An error occurred while deleting the user' },
       { status: 500 }
     );
   }

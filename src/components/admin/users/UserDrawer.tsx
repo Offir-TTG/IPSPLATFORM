@@ -18,6 +18,7 @@ import {
   Pencil,
   ShieldCheck,
   UserCheck,
+  Trash2,
   UserX,
   X,
   type LucideIcon,
@@ -38,6 +39,7 @@ import {
 import { PasswordResetDialog } from '@/components/admin/users/PasswordResetDialog';
 import { SetPasswordDialog } from '@/components/admin/users/SetPasswordDialog';
 import { DeactivateUserDialog } from '@/components/admin/users/DeactivateUserDialog';
+import { DeleteUserDialog } from '@/components/admin/users/DeleteUserDialog';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { UserOverviewTab, type UserSummary } from '@/components/admin/users/activity/UserOverviewTab';
 import { UserActivityTab } from '@/components/admin/users/activity/UserActivityTab';
@@ -144,6 +146,7 @@ export function UserDrawer({
   const [resetPwOpen, setResetPwOpen] = useState(false);
   const [setPwOpen, setSetPwOpen] = useState(false);
   const [deactivateOpen, setDeactivateOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [ownTab, setOwnTab] = useState<UserTabKey>('overview');
   const activeTab = tab ?? ownTab;
   // Unsaved profile edits: leaving the section or closing the drawer asks first.
@@ -477,6 +480,17 @@ export function UserDrawer({
               {u.is_active ? <UserX className="h-4 w-4" /> : <UserCheck className="h-4 w-4" />}
               {u.is_active ? t('admin.users.activity.deactivate', 'Deactivate') : t('admin.users.activity.activate', 'Activate')}
             </button>
+            {/* Only someone with no activity at all can be deleted; everyone else is deactivated. */}
+            {summary.deletable && (
+              <button
+                type="button"
+                onClick={() => setDeleteOpen(true)}
+                className={`${quietButton} col-span-2 border-red-200 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40 sm:col-span-4`}
+              >
+                <Trash2 className="h-4 w-4" />
+                {t('admin.users.delete.button', 'Delete user (no activity)')}
+              </button>
+            )}
           </footer>
         )}
 
@@ -486,6 +500,15 @@ export function UserDrawer({
             <PasswordResetDialog open={resetPwOpen} onOpenChange={setResetPwOpen} user={dialogUser} />
             <SetPasswordDialog open={setPwOpen} onOpenChange={setSetPwOpen} user={dialogUser} />
             <DeactivateUserDialog open={deactivateOpen} onOpenChange={setDeactivateOpen} user={dialogUser} onUpdate={changed} />
+            <DeleteUserDialog
+              open={deleteOpen}
+              onOpenChange={setDeleteOpen}
+              user={dialogUser}
+              onDeleted={() => {
+                onChanged?.();
+                onClose();
+              }}
+            />
           </>
         )}
         <AlertDialog open={!!pendingLeave} onOpenChange={(v) => !v && setPendingLeave(null)}>

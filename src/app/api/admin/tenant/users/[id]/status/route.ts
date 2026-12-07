@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { getCurrentTenant } from '@/lib/tenant/detection';
 
 export const dynamic = 'force-dynamic';
@@ -66,8 +66,13 @@ export async function PATCH(
       );
     }
 
+    // The signed-in admin may read only their own tenant_users row (RLS), so
+    // the target user is looked up and changed with the admin client. Admin
+    // rights were checked above and every query is limited to this tenant.
+    const adminClient = createAdminClient();
+
     // Verify target user belongs to this tenant
-    const { data: targetTenantUser } = await supabase
+    const { data: targetTenantUser } = await adminClient
       .from('tenant_users')
       .select('id, users!inner(email, first_name, last_name)')
       .eq('tenant_id', tenant.id)
@@ -82,7 +87,7 @@ export async function PATCH(
     }
 
     // Update tenant_users status
-    const { error: updateError } = await supabase
+    const { error: updateError } = await adminClient
       .from('tenant_users')
       .update({ status })
       .eq('tenant_id', tenant.id)
@@ -98,7 +103,7 @@ export async function PATCH(
 
     // Also update is_active in users table
     const isActive = status === 'active';
-    await supabase
+    await adminClient
       .from('users')
       .update({ is_active: isActive })
       .eq('id', id);
@@ -123,7 +128,7 @@ export async function PATCH(
     });
 
     // Fetch updated user
-    const { data: updatedUser } = await supabase
+    const { data: updatedUser } = await adminClient
       .from('tenant_users')
       .select(
         `

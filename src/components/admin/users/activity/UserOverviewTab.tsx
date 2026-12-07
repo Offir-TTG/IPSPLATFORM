@@ -39,6 +39,8 @@ export interface UserSummary {
   attendance_rate: number | null;
   recent_failure_count: number;
   last_activity_at: string | null;
+  /** No activity at all, so the drawer may offer "Delete user". */
+  deletable?: boolean;
 }
 
 interface UserOverviewTabProps {

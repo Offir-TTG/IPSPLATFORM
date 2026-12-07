@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { createClient as createServiceClient } from '@supabase/supabase-js';
 import { noStoreFetch } from '@/lib/supabase/noStoreFetch';
 import { getCurrentTenant } from '@/lib/tenant/detection';
@@ -62,8 +62,13 @@ export async function POST(
       );
     }
 
+    // The signed-in admin may read only their own tenant_users row (RLS), so
+    // the target user is read with the admin client. Admin rights were checked
+    // above and the lookups are limited to this tenant.
+    const adminClient = createAdminClient();
+
     // Verify target user belongs to this tenant
-    const { data: targetTenantUser } = await supabase
+    const { data: targetTenantUser } = await adminClient
       .from('tenant_users')
       .select('user_id')
       .eq('tenant_id', tenant.id)
@@ -78,7 +83,7 @@ export async function POST(
     }
 
     // Get target user details
-    const { data: targetUserData } = await supabase
+    const { data: targetUserData } = await adminClient
       .from('users')
       .select('id, email, first_name, last_name')
       .eq('id', id)
