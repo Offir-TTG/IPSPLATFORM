@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { ZoomService } from '@/lib/zoom/zoomService';
+import { notifyRecordingReady } from '@/lib/lms/recordingReady';
 import { listIntegrations } from '@/lib/integrations/store';
 import crypto from 'crypto';
 
@@ -285,18 +286,6 @@ async function handleRecordingCompleted(payload: any) {
     return;
   }
 
-  // Resolve the user-portal base URL for building email links. Admin
-  // sets this from /admin/emails/settings; falls back to the deploy
-  // env var so existing tenants keep working until they configure
-  // their own URL.
-  const { data: tenantPortal } = await supabase
-    .from('tenants')
-    .select('portal_url')
-    .eq('id', lesson.tenant_id)
-    .single();
-  const portalBase =
-    (tenantPortal?.portal_url || process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '');
-
   // Process recording using zoom service
   const zoomService = new ZoomService(lesson.tenant_id);
   const result = await zoomService.processRecordingWebhook(payload);
@@ -313,205 +302,18 @@ async function handleRecordingCompleted(payload: any) {
     recordingCount: payload.object.recording_files?.length || 0
   });
 
-  // Trigger recording.ready event
-  try {
-    const { processTriggerEvent } = await import('@/lib/email/triggerEngine');
-
-    // Get full lesson details.
-    //
-    // CRITICAL: `lessons` has NO `program_id` column and NO `programs`
-    // relation — listing them in the select caused PostgREST to return
-    // `data: null` + an error. Since the surrounding code never
-    // checked the error and just read `data`, `fullLesson` was always
-    // null, the entire `if (fullLesson) { ... }` recipient-resolution
-    // block was skipped, and ZERO `recording.ready` emails were ever
-    // queued (recording-completed webhook fired, but no email went
-    // out). Use only the columns/relations that actually exist.
-    const { data: fullLesson, error: fullLessonError } = await supabase
-      .from('lessons')
-      .select(`
-        id,
-        title,
-        course_id,
-        start_time,
-        recording_url,
-        courses (
-          id,
-          title
-        )
-      `)
-      .eq('id', zoomSession.lesson_id)
-      .single();
-    if (fullLessonError) {
-      console.error('[Zoom] Failed to load lesson for trigger:', fullLessonError);
-    }
-    if (!fullLesson) {
-      console.error('[Zoom] recording.ready: fullLesson is null — skipping recipient resolution');
-      return;
-    }
-    console.log('[Zoom] recording.ready: lesson loaded', {
-      lessonId: fullLesson.id,
-      courseId: (fullLesson as any).course_id,
-      title: (fullLesson as any).title,
-    });
-
-    // Get enrolled students for this lesson.
-    //
-    // `enrollments` has NO `course_id` / `program_id` columns — the
-    // relationship goes through `products`:
-    //   enrollments.product_id → products(.course_id | .program_id)
-    // Older code tried `enrollments.eq('course_id', …)` and got zero
-    // rows back, which is why no recording-ready emails ever fired
-    // even when the recording itself saved fine to the user portal.
-    let enrollments: any[] | null = null;
-    if (fullLesson) {
-      // Step 1: products that contain this lesson's course OR program.
-      const productQuery = supabase
-        .from('products')
-        .select('id')
-        .eq('tenant_id', lesson.tenant_id);
-
-      // `lessons` only has `course_id`. `program_id` lived in an older
-      // schema and was removed; the previous branch on `fullLesson.program_id`
-      // dead code given the lesson-table reality.
-      if (fullLesson.course_id) {
-        productQuery.eq('course_id', fullLesson.course_id);
-      } else {
-        // Nothing to scope to — bail.
-        console.warn('[Zoom] recording.ready: lesson has no course_id — bailing');
-        return;
-      }
-
-      const { data: products, error: productErr } = await productQuery;
-      if (productErr) {
-        console.error('[Zoom] recording.ready: products query failed:', productErr);
-      }
-      const productIds = (products ?? []).map((p) => p.id);
-      console.log('[Zoom] recording.ready: products mapped to this course:', productIds.length);
-
-      // Step 2: active enrollments on those products.
-      //
-      // CRITICAL: do NOT embed `users (...)` here. Some environments
-      // don't have the `enrollments.user_id → users.id` FK in
-      // PostgREST's schema cache, and when the embed can't resolve
-      // it silently returns ZERO rows — even though the underlying
-      // SELECT in psql shows 14 active enrollments. Same class of
-      // bug we hit with lessons → tenants(timezone). Fetch the
-      // enrollments first, then bulk-fetch users by id.
-      if (productIds.length > 0) {
-        const { data: rows, error: enrollErr } = await supabase
-          .from('enrollments')
-          .select('user_id')
-          .eq('tenant_id', lesson.tenant_id)
-          .eq('status', 'active')
-          .in('product_id', productIds);
-        if (enrollErr) {
-          console.error('[Zoom] recording.ready: enrollments query failed:', enrollErr);
-        }
-
-        const userIds = Array.from(
-          new Set((rows ?? []).map((r) => r.user_id).filter(Boolean)),
-        );
-        const usersById = new Map<string, { email: string; first_name: string | null; last_name: string | null; preferred_language: string | null }>();
-        if (userIds.length > 0) {
-          const { data: userRows, error: userErr } = await supabase
-            .from('users')
-            .select('id, email, first_name, last_name, preferred_language')
-            .in('id', userIds);
-          if (userErr) {
-            console.error('[Zoom] recording.ready: users lookup failed:', userErr);
-          }
-          for (const u of userRows ?? []) {
-            usersById.set(u.id, {
-              email: u.email,
-              first_name: u.first_name,
-              last_name: u.last_name,
-              preferred_language: u.preferred_language,
-            });
-          }
-        }
-
-        // Recompose the embed-shaped rows so the loop below stays
-        // identical to what it was before.
-        enrollments = (rows ?? []).map((r) => ({
-          user_id: r.user_id,
-          users: r.user_id ? usersById.get(r.user_id) ?? null : null,
-        }));
-      }
-      console.log('[Zoom] recording.ready: active enrollments on those products:', enrollments?.length ?? 0);
-
-      // Trigger event for each enrolled student
-      if (enrollments && enrollments.length > 0) {
-        let triggeredOk = 0;
-        for (const enrollment of enrollments) {
-          if (enrollment.users) {
-            const triggerResult: any = await processTriggerEvent({
-              eventType: 'recording.ready',
-              tenantId: lesson.tenant_id,
-              eventData: {
-                lessonId: fullLesson.id,
-                lessonTitle: fullLesson.title,
-                courseId: fullLesson.course_id,
-                courseName: (fullLesson.courses as any)?.title || '',
-                meetingId: payload.object.id,
-                meetingTopic: payload.object.topic,
-                recordingFiles: payload.object.recording_files,
-                recordingCount: payload.object.recording_files?.length || 0,
-                // The template's "Watch recording" button uses
-                // {{recordingUrl}}. We deliberately point at the
-                // user portal (gated by login) instead of the raw
-                // Zoom play URL, so recipients can't freely share
-                // the direct cloud link. `portalBase` is admin-
-                // controlled per tenant (/admin/emails/settings →
-                // User portal URL), with env-var fallback.
-                recordingUrl: `${portalBase}/courses/${fullLesson.course_id}`,
-                userId: enrollment.user_id,
-                email: (enrollment.users as any).email,
-                userName: (enrollment.users as any).first_name,
-                languageCode: (enrollment.users as any).preferred_language || 'en',
-              },
-              userId: enrollment.user_id,
-              metadata: {
-                zoomMeetingId: payload.object.id,
-                hostId: payload.object.host_id,
-              },
-            });
-            // The trigger engine returns a shape like
-            // { success, matched_triggers, processed, queued } or
-            // similar; we don't bind a strict type because old/new
-            // engine versions differ. Log it raw so we can see what
-            // came back per recipient.
-            console.log('[Zoom] recording.ready: trigger result for', (enrollment.users as any).email, '→', triggerResult);
-            if (triggerResult && (triggerResult.success !== false)) {
-              triggeredOk += 1;
-            }
-          }
-        }
-        console.log(
-          `[Zoom] Triggered recording.ready for ${enrollments.length} students (${triggeredOk} OK)`,
-        );
-
-        // The automatic reminder "Recording is ready", when it's on (turning
-        // it on switches the old trigger above off, so nobody gets two).
-        const { fireEvent } = await import('@/lib/messaging/engine');
-        await fireEvent(
-          lesson.tenant_id,
-          'lesson.recording',
-          enrollments
-            .filter((e) => e.user_id)
-            .map((e) => ({
-              subjectType: 'lesson',
-              subjectId: fullLesson.id,
-              userId: e.user_id as string,
-              context: { lesson: fullLesson.title, course: (fullLesson.courses as any)?.title || '', courseId: fullLesson.course_id, lessonId: fullLesson.id },
-            })),
-        );
-      }
-    }
-  } catch (triggerError) {
-    console.error('Error processing recording.ready trigger:', triggerError);
-    // Don't fail webhook if trigger fails
-  }
+  // Tell the enrolled clients (shared with recordings added by hand in the lesson panel).
+  // A lesson whose recording was added by hand keeps that one, so nobody is told twice.
+  const { data: manual } = await supabase.from('lessons').select('recording_source').eq('id', zoomSession.lesson_id).maybeSingle();
+  if ((manual as any)?.recording_source) return;
+  await notifyRecordingReady({
+    tenantId: lesson.tenant_id,
+    lessonId: zoomSession.lesson_id,
+    meetingId: payload.object.id,
+    meetingTopic: payload.object.topic,
+    recordingFiles: payload.object.recording_files,
+    hostId: payload.object.host_id,
+  });
 }
 
 // Handle transcript completed event

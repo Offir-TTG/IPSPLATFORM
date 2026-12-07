@@ -63,6 +63,8 @@ import { AdminLayout } from '@/components/admin/AdminLayout';
 import { LessonTopicsBuilder } from '@/components/lms/LessonTopicsBuilder';
 import { SortableModule, type LessonActions } from '@/components/admin/courses/builder/ModuleCard';
 import { LessonPanel, type LessonFormState } from '@/components/admin/courses/builder/LessonPanel';
+import { RECORDING_FORM_DEFAULTS, recordingProblem } from '@/components/admin/courses/builder/RecordingFields';
+import { supabase as browserSupabase } from '@/lib/supabase/client';
 import { ModuleDeleteDialog } from '@/components/admin/courses/builder/ModuleDeleteDialog';
 import { AddModulesDialog, fillPattern } from '@/components/admin/courses/builder/AddModulesDialog';
 import { SeriesWizard } from '@/components/admin/courses/builder/SeriesWizard';
@@ -292,6 +294,7 @@ export default function CourseBuilderPage() {
     // lesson creation now sends these too so admins don't lose
     // security / recording config when creating one lesson at a time.
     ...ZOOM_SETTINGS_DEFAULTS,
+    ...RECORDING_FORM_DEFAULTS,
   });
 
   const [bulkModuleForm, setBulkModuleForm] = useState({
@@ -902,6 +905,60 @@ export default function CourseBuilderPage() {
     setModuleDeleteTarget({ id: moduleId, title: modules[i].title, prevId: i > 0 ? modules[i - 1].id : null });
   };
 
+  /** Saves the recording part of the lesson panel. Returns a warning to show, or null. */
+  const applyRecording = async (lessonId: string): Promise<string | null> => {
+    const f = lessonForm;
+    const failed = (reason?: string) =>
+      t('admin.courses.builder.rec.saveFailed', 'The lesson was saved, but the recording was not: {reason}').replace(
+        '{reason}',
+        reason || t('admin.courses.builder.rec.tryAgain', 'try again from the lesson.'),
+      );
+    const reasonOf = (code?: string) =>
+      code === 'not_found'
+        ? t('admin.courses.builder.rec.notFoundShort', 'Zoom has no cloud recording for that meeting ID.')
+        : code === 'no_video'
+          ? t('admin.courses.builder.rec.noVideo', 'Zoom has this meeting, but no video file yet. Try again later.')
+          : code === 'zoom_not_connected'
+            ? t('admin.courses.builder.rec.zoomOff', 'Zoom is not connected. Connect it in Settings › Integrations.')
+            : undefined;
+    try {
+      if (f.recording_remove) {
+        const res = await fetch(`/api/admin/lessons/${lessonId}/recording`, { method: 'DELETE' });
+        const json = await res.json().catch(() => ({}));
+        return json.success ? null : failed();
+      }
+      if (!f.recording_source) return null;
+      let payload: Record<string, unknown>;
+      if (f.recording_source === 'file' && f.recording_file) {
+        const prep = await fetch(`/api/admin/lessons/${lessonId}/recording/upload-url`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ file_name: f.recording_file.name }),
+        });
+        const prepJson = await prep.json().catch(() => ({}));
+        if (!prepJson.success) return failed(prepJson.error);
+        const { error: upErr } = await browserSupabase.storage
+          .from(prepJson.data.bucket)
+          .uploadToSignedUrl(prepJson.data.path, prepJson.data.token, f.recording_file, { contentType: f.recording_file.type || 'video/mp4' });
+        if (upErr) return failed(upErr.message);
+        payload = { source: 'file', path: prepJson.data.path };
+      } else if (f.recording_source === 'meeting') {
+        payload = { source: 'meeting', meeting_id: f.recording_meeting_id };
+      } else {
+        payload = { source: 'link', url: f.recording_link.trim(), passcode: f.recording_passcode.trim() };
+      }
+      const res = await fetch(`/api/admin/lessons/${lessonId}/recording`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, notify: f.recording_notify }),
+      });
+      const json = await res.json().catch(() => ({}));
+      return json.success ? null : failed(reasonOf(json.code));
+    } catch {
+      return failed();
+    }
+  };
+
   const handleCreateLesson = async () => {
     // Clear any previous in-dialog error.
     setLessonDialogError(null);
@@ -920,6 +977,14 @@ export default function CourseBuilderPage() {
         setLessonDialogError(t('lms.builder.daily_room_name_required', 'Daily.co room name is required when creating Daily.co room'));
         return;
       }
+    }
+
+    // A recording added by hand: stop on a missing or invalid value, with the reason by the field.
+    const recordingIssue = recordingProblem(lessonForm, t);
+    if (recordingIssue) {
+      setLessonForm((prev) => ({ ...prev, recording_tried: true }));
+      setLessonDialogError(recordingIssue);
+      return;
     }
 
     try {
@@ -1104,8 +1169,13 @@ export default function CourseBuilderPage() {
           }
         }
 
+        // The recording added (or removed) by hand in the panel, now that the lesson exists.
+        const recordingWarning = await applyRecording(lessonData.id);
+        if (recordingWarning) showMessage('warning', recordingWarning, 8000);
+        const recordingChanged = !!lessonForm.recording_source || lessonForm.recording_remove;
+
         // If a meeting was created, reload the course to get the updated session data
-        if (meetingCreated) {
+        if (meetingCreated || recordingChanged) {
           await loadCourse();
         } else {
           // Update modules state only if we didn't reload
@@ -1148,6 +1218,7 @@ export default function CourseBuilderPage() {
           zoom_agenda: '',
           daily_room_name: '',
           ...ZOOM_SETTINGS_DEFAULTS,
+          ...RECORDING_FORM_DEFAULTS,
         });
 
         const successMsg = isEditing
@@ -1243,6 +1314,7 @@ export default function CourseBuilderPage() {
       zoom_agenda: '',
       daily_room_name: '',
       ...ZOOM_SETTINGS_DEFAULTS,
+      ...RECORDING_FORM_DEFAULTS,
     });
 
     // Open the dialog
@@ -1849,6 +1921,7 @@ export default function CourseBuilderPage() {
       zoom_agenda: '',
       daily_room_name: '',
       ...ZOOM_SETTINGS_DEFAULTS,
+      ...RECORDING_FORM_DEFAULTS,
     });
     setShowBulkLessonDialog(false);
     setShowLessonDialog(true);

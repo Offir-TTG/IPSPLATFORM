@@ -219,6 +219,8 @@ export function LessonPanel({
                   onError={() => setStreamFailed(true)}
                   className="w-full aspect-video rounded-2xl bg-black"
                 />
+              ) : lesson.recording_source === 'link' ? (
+                <RecordingLink url={lesson.recording_url!} passcode={lesson.recording_passcode ?? null} />
               ) : platform === 'daily' ? (
                 <DailyRecordingPlayer recordingUrl={lesson.recording_url!} lessonTitle={lesson.title} onError={(error) => toast.error(error.message)} />
               ) : (
@@ -279,4 +281,42 @@ function TopicContent({ topic }: { topic: Lesson['lesson_topics'][number] }) {
     default:
       return null;
   }
+}
+
+/** A recording added as a link (e.g. a Zoom share link): it opens where it lives, with its passcode beside it. */
+function RecordingLink({ url, passcode }: { url: string; passcode: string | null }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    if (!passcode) return;
+    try {
+      await navigator.clipboard.writeText(passcode);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Copying was refused; the passcode is still there to select.
+    }
+  };
+  return (
+    <div className="flex w-full flex-col items-center gap-3 rounded-2xl bg-[#f6f3fb] px-5 py-8 text-center">
+      <p className="text-[15px] font-semibold text-[#2b1d45]">ההקלטה של המפגש מחכה לך</p>
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex min-h-[48px] items-center justify-center rounded-xl bg-[#6b3fa0] px-6 text-[15px] font-bold text-white hover:bg-[#5a3388]"
+      >
+        צפייה בהקלטה
+      </a>
+      {passcode && (
+        <div className="flex flex-wrap items-center justify-center gap-2 text-sm text-[#4a3d63]">
+          <span>סיסמה לצפייה:</span>
+          <bdi dir="ltr" className="rounded-md border border-[#ddd3ec] bg-white px-2 py-1 font-mono">{passcode}</bdi>
+          <button type="button" onClick={copy} className="min-h-[36px] rounded-md px-2 font-semibold text-[#6b3fa0] hover:bg-white">
+            {copied ? 'הועתק' : 'העתקה'}
+          </button>
+        </div>
+      )}
+      <p className="text-xs text-[#6b6080]">ההקלטה נפתחת בחלון חדש.</p>
+    </div>
+  );
 }

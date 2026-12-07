@@ -30,6 +30,10 @@ export interface Lesson {
   recording_play_url?: string | null;
   /** The video file can play in the portal's own player. */
   recording_stream?: boolean;
+  /** Added by hand in the admin: a Zoom meeting's recording, an uploaded file, or a link to elsewhere. Null = automatic. */
+  recording_source?: 'meeting' | 'file' | 'link' | null;
+  /** For a pasted link, when the recording asks for one. */
+  recording_passcode?: string | null;
   start_time: string | null;
   status: string | null;
   platform?: 'zoom' | 'daily' | null;

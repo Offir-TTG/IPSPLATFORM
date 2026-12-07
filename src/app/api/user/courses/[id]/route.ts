@@ -228,6 +228,8 @@ export const GET = withAuth(
             zoom_join_url,
             zoom_passcode,
             recording_url,
+            recording_source,
+            recording_passcode,
             status,
             zoom_sessions (
               id,
@@ -284,9 +286,14 @@ export const GET = withAuth(
                 daily_room_id: zoomSession?.daily_room_id || null,
                 // recording_url stays from lesson table. The video file's own
                 // Zoom player (no files list, transcript or share links around it):
-                recording_play_url: zoomPlayUrl((zoomSession as any)?.recording_files),
-                // The video file itself can play in the portal's own player (GET /api/user/lessons/[id]/recording).
-                recording_stream: zoomPlayUrl((zoomSession as any)?.recording_files, 'download_url') !== null,
+                recording_play_url: (lesson as any).recording_source === 'link' || (lesson as any).recording_source === 'file' ? null : zoomPlayUrl((zoomSession as any)?.recording_files),
+                // The video file itself can play in the portal's own player (GET /api/user/lessons/[id]/recording):
+                // a Zoom recording (automatic or found by meeting ID) or a file uploaded in the lesson panel.
+                // A pasted link opens where it lives instead.
+                recording_stream:
+                  (lesson as any).recording_source === 'file' ||
+                  ((lesson as any).recording_source !== 'link' && zoomPlayUrl((zoomSession as any)?.recording_files, 'download_url') !== null),
+                recording_passcode: (lesson as any).recording_source === 'link' ? (lesson as any).recording_passcode ?? null : null,
                 // Remove zoom_sessions array from response
                 zoom_sessions: undefined,
                 // Every item of a published lesson shows: the admin has no per-item

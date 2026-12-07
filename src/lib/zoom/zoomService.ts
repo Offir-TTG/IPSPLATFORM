@@ -312,6 +312,11 @@ export class ZoomService {
         return { success: false, error: 'Zoom session not found' };
       }
 
+      // A recording added by hand in the lesson panel stays: the automatic one never replaces it.
+      if (await hasManualRecording(supabase, zoomSession.lesson_id)) {
+        return { success: false, error: 'The lesson has a recording added by hand' };
+      }
+
       // Extract recording URLs
       const playUrl = payload.object?.share_url || payload.object?.play_url;
       const downloadUrl = recordingFiles.find((f: any) => f.file_type === 'MP4')?.download_url;
@@ -366,7 +371,7 @@ export class ZoomService {
     error?: string;
     /** Machine-readable code so the UI can pick a localized message
      *  instead of surfacing Zoom's raw English error text. */
-    errorCode?: 'no_session' | 'no_meeting_id' | 'no_recording' | 'api_error' | 'db_error';
+    errorCode?: 'no_session' | 'no_meeting_id' | 'no_recording' | 'api_error' | 'db_error' | 'manual';
     data?: {
       recordingUrl: string | null;
       recordingStatus: string;
@@ -386,6 +391,10 @@ export class ZoomService {
 
       if (sessionError || !zoomSession) {
         return { success: false, error: 'No Zoom session found for this lesson', errorCode: 'no_session' };
+      }
+
+      if (await hasManualRecording(supabase, lessonId)) {
+        return { success: false, error: 'The lesson has a recording added by hand', errorCode: 'manual' };
       }
 
       const meetingId = zoomSession.zoom_meeting_id;
@@ -802,3 +811,10 @@ export class ZoomService {
 
 // Note: ZoomService requires tenant_id parameter, so no singleton export
 // Create instances as needed: new ZoomService(tenantId)
+
+/** A recording added by hand (meeting ID, uploaded file or link) replaces the automatic one.
+ *  Before the recording columns exist the lookup fails, which counts as "no". */
+async function hasManualRecording(supabase: any, lessonId: string): Promise<boolean> {
+  const { data, error } = await supabase.from('lessons').select('recording_source').eq('id', lessonId).maybeSingle();
+  return !error && !!data?.recording_source;
+}

@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
-import { BookOpen, CheckCircle, ChevronDown, ExternalLink, Loader2, Pencil, Plus, RefreshCw, Trash2, Video, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { BookOpen, CheckCircle, ChevronDown, ExternalLink, Loader2, Pencil, Plus, RefreshCw, Trash2, Undo2, Video, X } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -11,8 +11,9 @@ import { ZoomSettingsPanel, type ZoomSettings } from '@/components/admin/lms/Zoo
 import { DurationPicker, Segmented, SwitchRow, TimezonePicker } from './pickers';
 import { InlineConfirm } from './SidePanel';
 import { meetingOf, type BuilderLesson, type Translate } from './types';
+import { RecordingFields, type RecordingFormState } from './RecordingFields';
 
-export interface LessonFormState extends ZoomSettings {
+export interface LessonFormState extends ZoomSettings, RecordingFormState {
   title: string;
   description: string;
   /** Wall-clock "YYYY-MM-DDTHH:MM" in `timezone`. */
@@ -113,7 +114,41 @@ export function LessonPanel({
   // "At a glance": the lesson's video meeting, recording and content, each
   // with the one or two actions it can take. The row that needs attention
   // first is marked "Next step", so the panel says what to do.
-  const hasRecording = !!lesson?.zoom_session?.has_recording;
+  // A recording added by hand (Zoom meeting ID, uploaded file or link), loaded with the lesson.
+  const [manual, setManual] = useState<{ source: 'meeting' | 'file' | 'link' | null; url?: string | null; passcode?: string | null; file_name?: string | null; meeting_id?: string | null } | null>(null);
+  const [recOpen, setRecOpen] = useState(false);
+  const lessonId = lesson?.id ?? null;
+  useEffect(() => {
+    setManual(null);
+    setRecOpen(false);
+    if (!lessonId) return;
+    let live = true;
+    fetch(`/api/admin/lessons/${lessonId}/recording`)
+      .then((r) => r.json())
+      .then((j) => live && j?.success && setManual(j.data))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [lessonId]);
+  const manualSource = manual?.source ?? null;
+  const openRecording = () => {
+    setRecOpen(true);
+    setForm({
+      recording_source: manualSource ?? 'meeting',
+      recording_meeting_id: manual?.meeting_id ?? '',
+      recording_link: manual?.url ?? '',
+      recording_passcode: manual?.passcode ?? '',
+      recording_file: null,
+      recording_remove: false,
+      recording_tried: false,
+    });
+  };
+  const closeRecording = () => {
+    setRecOpen(false);
+    setForm({ recording_source: '', recording_tried: false, recording_file: null });
+  };
+  const hasRecording = !!lesson?.zoom_session?.has_recording || (!!manualSource && !form.recording_remove);
   const past = !!lesson?.start_time && new Date(lesson.start_time).getTime() + (lesson.duration || 60) * 60000 < Date.now();
   const nextKey = !lesson ? null : !meeting ? 'meeting' : meeting === 'zoom' && past && !hasRecording ? 'recording' : topics === 0 ? 'content' : null;
   const small =
@@ -153,8 +188,67 @@ export function LessonPanel({
           ),
           next: nextKey === 'meeting',
         },
-        ...(meeting === 'zoom'
+        ...(manualSource || form.recording_remove || meeting !== 'zoom'
           ? [
+              {
+                key: 'recording',
+                icon: form.recording_remove ? Trash2 : manualSource ? CheckCircle : RefreshCw,
+                tile: form.recording_remove
+                  ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+                  : manualSource
+                    ? 'bg-green-50 text-green-700 dark:bg-green-950/50 dark:text-green-300'
+                    : 'bg-muted text-muted-foreground',
+                title: form.recording_remove
+                  ? t('admin.courses.builder.rec.willRemove', 'The recording will be removed when you save')
+                  : manualSource === 'meeting'
+                    ? t('admin.courses.builder.rec.recordedMeeting', 'Recorded · from a Zoom meeting')
+                    : manualSource === 'file'
+                      ? t('admin.courses.builder.rec.recordedFile', 'Recorded · uploaded file')
+                      : manualSource === 'link'
+                        ? t('admin.courses.builder.rec.recordedLink', 'Recorded · link')
+                        : t('admin.courses.builder.rec.none', 'No recording'),
+                sub: form.recording_remove
+                  ? ''
+                  : manualSource === 'meeting'
+                    ? `${t('lms.lesson.zoom_meeting_id', 'Meeting ID')}: ${manual?.meeting_id ?? ''}`
+                    : manualSource === 'file'
+                      ? manual?.file_name ?? ''
+                      : manualSource === 'link'
+                        ? manual?.url ?? ''
+                        : t('admin.courses.builder.rec.noneHint', 'Add one by Zoom meeting ID, a file or a link'),
+                actions: form.recording_remove ? (
+                  <button type="button" className={small} onClick={() => setForm({ recording_remove: false })}>
+                    <Undo2 className="h-3.5 w-3.5" aria-hidden />
+                    {t('admin.courses.builder.rec.undo', 'Undo')}
+                  </button>
+                ) : manualSource ? (
+                  <>
+                    <button type="button" className={small} onClick={openRecording}>
+                      <Pencil className="h-3.5 w-3.5" aria-hidden />
+                      {t('admin.courses.builder.rec.change', 'Change')}
+                    </button>
+                    <button
+                      type="button"
+                      className={`${small} text-red-700 dark:text-red-400`}
+                      onClick={() => {
+                        closeRecording();
+                        setForm({ recording_remove: true });
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                      {t('admin.courses.builder.rec.remove', 'Remove')}
+                    </button>
+                  </>
+                ) : recOpen ? null : (
+                  <button type="button" className={small} onClick={openRecording}>
+                    <Plus className="h-3.5 w-3.5" aria-hidden />
+                    {t('admin.courses.builder.rec.add', 'Add recording')}
+                  </button>
+                ),
+                next: false,
+              },
+            ]
+          : [
               {
                 key: 'recording',
                 icon: hasRecording ? CheckCircle : RefreshCw,
@@ -171,16 +265,25 @@ export function LessonPanel({
                   : past
                     ? t('admin.courses.builder.recordingHint', 'Zoom usually sends it on its own. If not, fetch it now.')
                     : t('admin.courses.builder.recordingAfter', 'Available after the lesson'),
-                actions: hasRecording ? null : (
-                  <button type="button" className={small} disabled={syncingRecording} onClick={() => onSyncRecording(lesson.id)}>
-                    {syncingRecording ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RefreshCw className="h-3.5 w-3.5" aria-hidden />}
-                    {t('lms.builder.sync_recording', 'Sync recording')}
-                  </button>
+                actions: (
+                  <>
+                    {!hasRecording && (
+                      <button type="button" className={small} disabled={syncingRecording} onClick={() => onSyncRecording(lesson.id)}>
+                        {syncingRecording ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+                        {t('lms.builder.sync_recording', 'Sync recording')}
+                      </button>
+                    )}
+                    {!recOpen && (
+                      <button type="button" className={small} onClick={openRecording}>
+                        <Plus className="h-3.5 w-3.5" aria-hidden />
+                        {hasRecording ? t('admin.courses.builder.rec.replace', 'Replace') : t('admin.courses.builder.rec.add', 'Add recording')}
+                      </button>
+                    )}
+                  </>
                 ),
                 next: nextKey === 'recording',
               },
-            ]
-          : []),
+            ]),
         {
           key: 'content',
           icon: BookOpen,
@@ -364,6 +467,22 @@ export function LessonPanel({
                   <div className="flex shrink-0 flex-wrap justify-end gap-1.5">{row.actions}</div>
                 </div>
               ))}
+              {recOpen && (
+                <div className="space-y-3 rounded-xl border border-primary/50 bg-primary/[0.03] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-sm font-bold [font-family:inherit]">
+                      {manualSource ? t('admin.courses.builder.rec.changeTitle', 'Change the recording') : t('admin.courses.builder.rec.addTitle', 'Add a recording')}
+                    </h4>
+                    <button type="button" onClick={closeRecording} className="min-h-[36px] rounded-lg px-2 text-[13px] font-semibold text-muted-foreground hover:bg-muted">
+                      {t('common.cancel', 'Cancel')}
+                    </button>
+                  </div>
+                  <RecordingFields form={form} setForm={setForm} t={t} direction={direction} />
+                  <p className="text-xs text-muted-foreground">
+                    {t('admin.courses.builder.rec.savedWithLesson', 'Saved with the lesson’s Save button. It replaces the automatic Zoom recording.')}
+                  </p>
+                </div>
+              )}
             </section>
           )}
 
@@ -378,11 +497,18 @@ export function LessonPanel({
                     setForm({
                       create_meeting: checked,
                       create_zoom: checked && form.meeting_platform === 'zoom',
+                      // A new meeting and a recording that already exists can't go together.
+                      ...(checked ? { recording_source: '' as const, recording_tried: false, recording_file: null } : {}),
                       zoom_topic: checked && form.meeting_platform === 'zoom' && !form.zoom_topic ? form.title : form.zoom_topic,
                       daily_room_name: checked && form.meeting_platform === 'daily' && !form.daily_room_name ? form.title : form.daily_room_name,
                     })
                   }
                 />
+                {form.recording_source && (
+                  <p className="text-xs text-muted-foreground">
+                    {t('admin.courses.builder.rec.offWithRecording', 'Turning this on removes the recording chosen below.')}
+                  </p>
+                )}
                 {form.create_meeting && (
                   <>
                     <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('lms.lesson.meeting_platform_label', 'Meeting Platform')}>
@@ -477,6 +603,30 @@ export function LessonPanel({
               </>
           </Section>
 
+          )}
+
+          {!lesson && (
+            <Section title={t('admin.courses.builder.rec.section', 'Recording')}>
+              <SwitchRow
+                title={t('admin.courses.builder.rec.already', 'There is already a recording for this meeting')}
+                hint={t('admin.courses.builder.rec.alreadyHint', 'By Zoom meeting ID, a file or a link')}
+                checked={!!form.recording_source}
+                onChange={(v) =>
+                  setForm({
+                    recording_source: v ? 'meeting' : '',
+                    recording_tried: false,
+                    // A recording that already exists means no new video meeting.
+                    ...(v ? { create_meeting: false, create_zoom: false } : {}),
+                  })
+                }
+              />
+              {form.create_meeting && (
+                <p className="text-xs text-muted-foreground">
+                  {t('admin.courses.builder.rec.offWithMeeting', 'Turning this on turns off the video meeting integration above.')}
+                </p>
+              )}
+              {form.recording_source &&<RecordingFields form={form} setForm={setForm} t={t} direction={direction} />}
+            </Section>
           )}
 
           {!lesson && (

@@ -5,6 +5,7 @@ import { loadIntegration } from '@/lib/integrations/store';
 import { createZoomClient } from '@/lib/zoom/client';
 import { loadClientLearning } from '@/lib/portal/clientLearning';
 import { requireCourseAccess } from '@/lib/payments/accessControl';
+import { RECORDINGS_BUCKET } from '@/lib/lms/recordingReady';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,7 +26,7 @@ export const GET = withAuth(
 
     const { data: lesson } = await admin
       .from('lessons')
-      .select('id, is_published, course_id, tenant_id, zoom_sessions (recording_files, zoom_meeting_id, zoom_meeting_uuid)')
+      .select('id, is_published, course_id, tenant_id, recording_source, recording_file_path, zoom_sessions (recording_files, zoom_meeting_id, zoom_meeting_uuid)')
       .eq('id', lessonId)
       .maybeSingle();
     if (!lesson || !lesson.is_published) return NextResponse.json({ error: 'Not found' }, { status: 404 });
@@ -37,6 +38,24 @@ export const GET = withAuth(
       if (!learning.courseIds.includes(lesson.course_id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
       const denied = await requireCourseAccess(user.id, lesson.course_id, lesson.tenant_id);
       if (denied) return denied;
+    }
+
+    const check = new URL(request.url).searchParams.get('check') === '1';
+
+    // A video uploaded in the lesson panel: a short-lived signed link to the private file.
+    if (lesson.recording_source === 'file') {
+      const { data: signed } = lesson.recording_file_path
+        ? await admin.storage.from(RECORDINGS_BUCKET).createSignedUrl(lesson.recording_file_path, 60 * 60 * 3)
+        : { data: null };
+      if (check) return NextResponse.json({ ok: !!signed?.signedUrl, reason: signed?.signedUrl ? null : 'unavailable' });
+      if (!signed?.signedUrl) return NextResponse.json({ error: 'Recording unavailable' }, { status: 404 });
+      const res = NextResponse.redirect(signed.signedUrl, 302);
+      res.headers.set('Cache-Control', 'no-store');
+      return res;
+    }
+    // A link to somewhere else opens there, from the lesson page; nothing plays here.
+    if (lesson.recording_source === 'link') {
+      return check ? NextResponse.json({ ok: false, reason: 'link' }) : NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
 
     const session: any = Array.isArray(lesson.zoom_sessions) ? lesson.zoom_sessions[0] : lesson.zoom_sessions;
@@ -72,7 +91,7 @@ export const GET = withAuth(
         if (freshVideo) link = await zoom.getRecordingFileLink(freshVideo.download_url);
       }
       // ?check=1: only says whether it can play, so the page can explain when it can't.
-      if (new URL(request.url).searchParams.get('check') === '1') return NextResponse.json({ ok: !!link, reason: link ? null : gone ? 'gone' : 'unavailable' });
+      if (check) return NextResponse.json({ ok: !!link, reason: link ? null : gone ? 'gone' : 'unavailable' });
       if (!link) return NextResponse.json({ error: gone ? 'Recording no longer at Zoom' : 'Recording unavailable' }, { status: gone ? 410 : 502 });
       const res = NextResponse.redirect(link, 302);
       res.headers.set('Cache-Control', 'no-store');
