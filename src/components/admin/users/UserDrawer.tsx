@@ -41,6 +41,7 @@ import { SetPasswordDialog } from '@/components/admin/users/SetPasswordDialog';
 import { DeactivateUserDialog } from '@/components/admin/users/DeactivateUserDialog';
 import { DeleteUserDialog } from '@/components/admin/users/DeleteUserDialog';
 import { PortalInviteDialog } from '@/components/admin/users/PortalInviteDialog';
+import { ADDRESS_LIST_SELECTOR } from '@/lib/address/googleMaps';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { UserOverviewTab, type UserSummary } from '@/components/admin/users/activity/UserOverviewTab';
 import { UserActivityTab } from '@/components/admin/users/activity/UserActivityTab';
@@ -260,13 +261,13 @@ export function UserDrawer({
         side={rtl ? 'left' : 'right'}
         dir={direction}
         onPointerDownOutside={(e) => {
-          if ((e.target as HTMLElement | null)?.closest?.('.pac-container')) e.preventDefault();
+          if ((e.target as HTMLElement | null)?.closest?.(ADDRESS_LIST_SELECTOR)) e.preventDefault();
         }}
         onInteractOutside={(e) => {
-          if ((e.target as HTMLElement | null)?.closest?.('.pac-container')) e.preventDefault();
+          if ((e.target as HTMLElement | null)?.closest?.(ADDRESS_LIST_SELECTOR)) e.preventDefault();
         }}
         onFocusOutside={(e) => {
-          if ((e.target as HTMLElement | null)?.closest?.('.pac-container')) e.preventDefault();
+          if ((e.target as HTMLElement | null)?.closest?.(ADDRESS_LIST_SELECTOR)) e.preventDefault();
         }}
         className="flex w-full flex-col gap-0 border-0 p-0 shadow-2xl outline-none focus:outline-none focus-visible:outline-none dark:[color-scheme:dark] sm:max-w-[880px] [&>[data-default-close]]:hidden"
       >

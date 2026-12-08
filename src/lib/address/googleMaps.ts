@@ -105,6 +105,9 @@ export type PickedAddress = {
  *
  * Call after loadGoogleMapsScript; returns a cleanup function.
  */
+/** The address suggestions: Google's old dropdown and our own list. A press inside it is not "outside" a drawer. */
+export const ADDRESS_LIST_SELECTOR = '.pac-container, [data-address-suggestions]';
+
 export function attachAddressAutocomplete(input: HTMLInputElement, onPick: (place: PickedAddress) => void): () => void {
   const g = (window as any).google;
   if (!g?.maps) return () => undefined;
@@ -119,9 +122,13 @@ export function attachAddressAutocomplete(input: HTMLInputElement, onPick: (plac
   // Addresses always read left to right, also on a Hebrew page.
   const list = document.createElement('div');
   list.setAttribute('role', 'listbox');
+  // Drawers and dialogs (user drawer) treat a press inside ADDRESS_LIST_SELECTOR as
+  // inside them, so picking an address isn't a click outside. pointer-events: an
+  // open drawer turns clicks off on everything outside it, and the list lives in <body>.
+  list.setAttribute('data-address-suggestions', '');
   list.dir = 'ltr';
   list.style.cssText =
-    'position:fixed;z-index:9999;display:none;flex-direction:column;background:#fff;border:1px solid #e9e3f1;' +
+    'position:fixed;z-index:9999;pointer-events:auto;display:none;flex-direction:column;background:#fff;border:1px solid #e9e3f1;' +
     'border-radius:14px;box-shadow:0 12px 32px rgba(34,26,46,.14);padding:6px;font-family:inherit;' +
     'color:#221a2e;text-align:left;direction:ltr;max-height:320px;overflow-y:auto';
   document.body.appendChild(list);

@@ -21,7 +21,7 @@ import PhoneInput, { isValidPhoneNumber } from 'react-phone-number-input';
 import 'react-phone-number-input/style.css';
 import '@/styles/phone-input.css';
 import '@/styles/google-places.css';
-import { attachAddressAutocomplete, loadGoogleMapsScript } from '@/lib/address/googleMaps';
+import { ADDRESS_LIST_SELECTOR, attachAddressAutocomplete, loadGoogleMapsScript } from '@/lib/address/googleMaps';
 import { NEW_CLIENT_ROLE, isClientRole } from '@/lib/auth/roles';
 
 // Schema matches the actual users table structure. Phone uses E.164
@@ -57,7 +57,7 @@ function isInsidePacContainer(target: EventTarget | null): boolean {
   if (!target) return false;
   const el = target as HTMLElement | null;
   if (!el?.closest) return false;
-  return !!el.closest('.pac-container');
+  return !!el.closest(ADDRESS_LIST_SELECTOR);
 }
 
 /**
