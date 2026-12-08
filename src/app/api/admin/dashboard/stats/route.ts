@@ -165,8 +165,14 @@ export async function GET(request: NextRequest) {
       const d = new Date(s.scheduled_date);
       return d >= now && d <= in30;
     });
+    // A sign-up that stopped at the payment step leaves a planned payment
+    // behind, due the moment it was made. That's an unfinished enrollment,
+    // not a late payment, so only count enrollments that actually went ahead.
+    const enrollmentStatus = new Map((enrollmentsRes.data ?? []).map((e) => [e.id, e.status]));
+    const NOT_STARTED = ['pending', 'draft', 'cancelled'];
     const isLate = (s: (typeof schedules)[number]) =>
-      s.status === 'failed' || s.status === 'overdue' || (s.status === 'pending' && new Date(s.scheduled_date) < now);
+      !NOT_STARTED.includes(enrollmentStatus.get(s.enrollment_id) ?? '') &&
+      (s.status === 'failed' || s.status === 'overdue' || (s.status === 'pending' && new Date(s.scheduled_date) < now));
     const late = schedules.filter(isLate);
 
     const months: Array<{ month: string; amount: number; expected?: boolean }> = [];
