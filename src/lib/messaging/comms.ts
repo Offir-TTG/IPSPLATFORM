@@ -223,6 +223,13 @@ export interface LogRow {
   at: string;
   /** An email that is still waiting and can be cancelled. */
   cancellable: boolean;
+  /** After the email left (from Resend's reports): when it was sent, delivered, first opened and clicked. */
+  sentAt?: string | null;
+  deliveredAt?: string | null;
+  openedAt?: string | null;
+  clickedAt?: string | null;
+  openCount?: number;
+  clickCount?: number;
 }
 
 /** Queue status → the log's words for how it arrived. */
@@ -270,6 +277,10 @@ export async function sendLog(
   const want = page * pageSize;
   const since = opts.today ? new Date(Date.now() - DAY_MS).toISOString() : null;
   const term = opts.q?.trim().replace(/[%,()]/g, ' ') || '';
+
+  if (opts.outcome === 'opened' || opts.outcome === 'not_opened') {
+    return engagementLog(db, tenantId, opts.outcome === 'opened', { source: opts.source, priority: opts.priority, since, term, page, pageSize });
+  }
 
   let userIds: string[] | null = null;
   if (term) {
@@ -354,6 +365,23 @@ export async function sendLog(
     }
   }
 
+  const rows = await toLogRows(db, logPart, queuePart);
+  const pageRows = rows
+    // Priority lives on emails; a bell-only row has none, so it drops out of a priority filter.
+    .filter((r) => !opts.priority || r.priority === opts.priority)
+    .sort((a, b) => (a.at < b.at ? 1 : -1))
+    .slice((page - 1) * pageSize, page * pageSize);
+
+  return {
+    rows: await withEngagement(db, pageRows),
+    total: logCount + queueCount,
+    page,
+    pageSize,
+  };
+}
+
+/** Log rows and queue rows → the Send log's rows (not yet sorted or paged). */
+async function toLogRows(db: Db, logPart: any[], queuePart: any[]): Promise<LogRow[]> {
   // Queue rows behind the log rows: status, priority, bounce, and whether they can still be cancelled.
   const linkedIds = logPart.map((l) => l.email_queue_id).filter(Boolean);
   const { data: linked } = linkedIds.length
@@ -365,7 +393,7 @@ export async function sendLog(
   const pos = new Map((steps ?? []).map((s: any) => [s.id, s.position]));
   const one = (x: any) => (Array.isArray(x) ? x[0] : x);
 
-  const rows: LogRow[] = [
+  return [
     ...logPart.map((l): LogRow => {
       const u = one(l.users);
       const qr: any = l.email_queue_id ? linkedById.get(l.email_queue_id) : null;
@@ -410,17 +438,84 @@ export async function sendLog(
       at: q.created_at,
       cancellable: q.status === 'pending',
     })),
-  ]
-    // Priority lives on emails; a bell-only row has none, so it drops out of a priority filter.
-    .filter((r) => !opts.priority || r.priority === opts.priority)
-    .sort((a, b) => (a.at < b.at ? 1 : -1));
+  ];
+}
 
-  return {
-    rows: rows.slice((page - 1) * pageSize, page * pageSize),
-    total: logCount + queueCount,
-    page,
-    pageSize,
-  };
+const ENGAGEMENT_COLS = 'id, sent_at, delivered_at, opened_at, clicked_at, open_count, click_count';
+
+/**
+ * Adds what happened after each email left: sent, delivered, opened, clicked
+ * (Resend reports them; see /api/webhooks/resend). Before the engagement SQL
+ * runs, only the sent time is there.
+ */
+async function withEngagement(db: Db, rows: LogRow[]): Promise<LogRow[]> {
+  const ids = rows.map((r) => r.queueId).filter((x): x is string => !!x);
+  if (!ids.length) return rows;
+  let res: { data: any[] | null; error: { message: string } | null } = await db.from('email_queue').select(ENGAGEMENT_COLS).in('id', ids);
+  if (res.error) res = await db.from('email_queue').select('id, sent_at').in('id', ids);
+  const byId = new Map((res.data ?? []).map((r: any) => [r.id, r]));
+  return rows.map((r) => {
+    const e: any = r.queueId ? byId.get(r.queueId) : null;
+    if (!e) return r;
+    return {
+      ...r,
+      sentAt: e.sent_at ?? null,
+      deliveredAt: e.delivered_at ?? null,
+      openedAt: e.opened_at ?? null,
+      clickedAt: e.clicked_at ?? null,
+      openCount: e.open_count ?? 0,
+      clickCount: e.click_count ?? 0,
+    };
+  });
+}
+
+/**
+ * The "Opened" / "Not opened" filters: emails that went out, by whether they
+ * were opened, newest first. Read from the queue (every email has a row
+ * there); an email sent by a reminder or message shows as its log row.
+ */
+async function engagementLog(
+  db: Db,
+  tenantId: string,
+  opened: boolean,
+  opts: { source?: string; priority?: string; since: string | null; term: string; page: number; pageSize: number },
+) {
+  const { page, pageSize } = opts;
+  let q = db.from('email_queue').select('id, message_log_id, user_id, to_email, to_name, subject, status, priority, bounce_type, scheduled_for, error_message, trigger_type, trigger_event, created_at', { count: 'exact' })
+    .eq('tenant_id', tenantId)
+    .eq('status', 'sent')
+    .is('bounce_type', null)
+    .order('created_at', { ascending: false });
+  q = opened ? q.not('opened_at', 'is', null) : q.is('opened_at', null);
+  if (opts.priority) q = q.eq('priority', opts.priority);
+  if (opts.since) q = q.gte('created_at', opts.since);
+  if (opts.term) q = q.or(`to_email.ilike.%${opts.term}%,subject.ilike.%${opts.term}%,to_name.ilike.%${opts.term}%`);
+  if (opts.source === 'scheduled') q = q.eq('trigger_type', 'scheduled');
+  else if (opts.source === 'trigger') q = q.eq('trigger_type', 'automated').neq('trigger_event', 'daily_summary');
+  else if (opts.source === 'digest') q = q.eq('trigger_event', 'daily_summary');
+  else if (opts.source === 'system') q = q.is('message_log_id', null).or('trigger_type.is.null,trigger_type.eq.api,trigger_type.eq.manual');
+  else if (opts.source) {
+    // Reminders, team messages, coaching...: emails whose log row has that source.
+    const { data: logs } = await db.from('message_log').select('id').eq('tenant_id', tenantId).eq('source', opts.source).not('email_queue_id', 'is', null).order('created_at', { ascending: false }).limit(1000);
+    const logIds = (logs ?? []).map((l: any) => l.id);
+    if (!logIds.length) return { rows: [] as LogRow[], total: 0, page, pageSize };
+    q = q.in('message_log_id', logIds);
+  }
+  const { data, count, error } = await q.range((page - 1) * pageSize, page * pageSize - 1);
+  // Before the engagement SQL there is no opened_at column: nothing to show yet.
+  if (error) return { rows: [] as LogRow[], total: 0, page, pageSize };
+
+  const queueRows = data ?? [];
+  const logIds = queueRows.map((r: any) => r.message_log_id).filter(Boolean);
+  const { data: logRows } = logIds.length
+    ? await db
+        .from('message_log')
+        .select('id, user_id, to_email, source, chaser_id, step_id, category, title, outcome, reason, send_at, email_queue_id, created_at, users(first_name, last_name, email), chasers(name)')
+        .in('id', logIds)
+    : { data: [] as any[] };
+  const haveLog = new Set((logRows ?? []).map((l: any) => l.id));
+  const rows = (await toLogRows(db, logRows ?? [], queueRows.filter((r: any) => !r.message_log_id || !haveLog.has(r.message_log_id)))).sort((a, b) => (a.at < b.at ? 1 : -1));
+  return { rows: await withEngagement(db, rows), total: count ?? 0, page, pageSize };
 }
 
 /** Cancels emails that are still waiting. Their log rows say "cancelled". */

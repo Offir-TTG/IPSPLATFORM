@@ -130,6 +130,16 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    // Delivered / opened / clicked: kept on the email's queue row for the Send log.
+    if (event.type === 'email.delivered' || event.type === 'email.opened' || event.type === 'email.clicked') {
+      await markEngagement(supabase, {
+        tenantId,
+        emailId: event.data?.email_id ?? null,
+        kind: event.type === 'email.delivered' ? 'delivered' : event.type === 'email.opened' ? 'opened' : 'clicked',
+        at: event.created_at && !Number.isNaN(Date.parse(event.created_at)) ? new Date(event.created_at).toISOString() : new Date().toISOString(),
+      });
+    }
+
     // An audit trail, and how a repeat is recognised.
     await supabase.from('webhook_events').insert({
       source: 'resend',
@@ -143,6 +153,42 @@ export async function POST(request: NextRequest) {
     console.error('[Resend webhook] Error:', error instanceof Error ? error.message : error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
+}
+
+/**
+ * Records delivered / opened / clicked on the email's queue row, found by
+ * Resend's id only (an email without a row, such as IParentingSchool's, is
+ * skipped). The first time of each is kept, and opens and clicks are counted.
+ * An open or click also means it was delivered. Before the engagement SQL
+ * runs the columns don't exist: the update fails quietly.
+ */
+async function markEngagement(
+  supabase: ReturnType<typeof createAdminClient>,
+  input: { tenantId: string | null; emailId: string | null; kind: 'delivered' | 'opened' | 'clicked'; at: string },
+) {
+  if (!input.emailId) return;
+  let query = supabase
+    .from('email_queue')
+    .select('id, delivered_at, opened_at, clicked_at, open_count, click_count')
+    .eq('smtp_message_id', input.emailId);
+  if (input.tenantId) query = query.eq('tenant_id', input.tenantId);
+  const { data: row, error } = await query.limit(1).maybeSingle();
+  if (error || !row) return;
+  const r = row as { id: string; delivered_at: string | null; opened_at: string | null; clicked_at: string | null; open_count: number | null; click_count: number | null };
+  const earlier = (a: string | null) => (a && a < input.at ? a : input.at);
+  const update: Record<string, unknown> = { delivered_at: earlier(r.delivered_at) };
+  if (input.kind === 'opened') {
+    update.opened_at = earlier(r.opened_at);
+    update.open_count = (r.open_count ?? 0) + 1;
+  }
+  if (input.kind === 'clicked') {
+    update.clicked_at = earlier(r.clicked_at);
+    update.click_count = (r.click_count ?? 0) + 1;
+    // A click means it was opened, even when the open wasn't tracked.
+    if (!r.opened_at) update.opened_at = input.at;
+  }
+  const { error: updateError } = await supabase.from('email_queue').update(update).eq('id', r.id);
+  if (updateError) console.error('[Resend webhook] Could not record', input.kind, updateError.message);
 }
 
 /**

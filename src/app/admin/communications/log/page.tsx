@@ -22,7 +22,33 @@ import { CommsPage } from '@/components/admin/comms/CommsPage';
 import { OutcomePill, categoryLabel, dateTime, useBi, useOutcomeWords, useReasonWords } from '@/components/admin/reminders/shared';
 import type { LogRow } from '@/lib/messaging/comms';
 
-type Outcome = '' | 'sent' | 'bell_only' | 'waiting' | 'in_digest' | 'stopped' | 'cancelled' | 'failed';
+type Outcome = '' | 'sent' | 'opened' | 'not_opened' | 'bell_only' | 'waiting' | 'in_digest' | 'stopped' | 'cancelled' | 'failed';
+
+/** How far a sent email got: clicked, opened, delivered, or just sent. null = not an email that went out. */
+function engagementOf(r: LogRow): 'clicked' | 'opened' | 'delivered' | 'sent' | null {
+  if (!r.queueId || r.bounce || !['email_and_bell', 'email_only'].includes(r.outcome)) return null;
+  if (r.clickedAt) return 'clicked';
+  if (r.openedAt) return 'opened';
+  if (r.deliveredAt) return 'delivered';
+  return 'sent';
+}
+
+const ENGAGEMENT_TONE = {
+  clicked: 'bg-violet-50 text-violet-800 dark:bg-violet-950/50 dark:text-violet-300',
+  opened: 'bg-green-50 text-green-800 dark:bg-green-950/50 dark:text-green-300',
+  delivered: 'bg-sky-50 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300',
+  sent: 'bg-muted text-foreground/70',
+} as const;
+
+function useEngagementWords() {
+  const { t } = useAdminLanguage();
+  return {
+    clicked: t('admin.comms.log.eng.clicked', 'Clicked a link'),
+    opened: t('admin.comms.log.eng.opened', 'Opened'),
+    delivered: t('admin.comms.log.eng.delivered', 'Delivered'),
+    sent: t('admin.comms.log.eng.sent', 'Sent'),
+  };
+}
 const COLUMNS = '28px 120px minmax(0,1fr) minmax(0,1.4fr) 110px minmax(0,1.3fr)';
 
 function LogPage() {
@@ -32,6 +58,7 @@ function LogPage() {
   const params = useSearchParams();
   const outcomes = useOutcomeWords();
   const reasons = useReasonWords();
+  const engagementWords = useEngagementWords();
 
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -207,6 +234,8 @@ function LogPage() {
               options={[
                 { value: '' as const, label: t('admin.reminders.all', 'All') },
                 { value: 'sent' as const, label: t('admin.reminders.log.sent', 'Sent') },
+                { value: 'opened' as const, label: t('admin.comms.log.filter.opened', 'Opened') },
+                { value: 'not_opened' as const, label: t('admin.comms.log.filter.notOpened', 'Not opened') },
                 { value: 'bell_only' as const, label: outcomes.bell_only.label },
                 { value: 'waiting' as const, label: outcomes.waiting.label },
                 { value: 'in_digest' as const, label: outcomes.in_digest.label },
@@ -313,7 +342,15 @@ function LogPage() {
               </span>
               <span className="text-[13px] text-muted-foreground">{sourceWord(r)}</span>
               <span className="min-w-0">
-                <OutcomePill tone={o.tone}>{o.label}</OutcomePill>
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <OutcomePill tone={o.tone}>{o.label}</OutcomePill>
+                  {(() => {
+                    const e = engagementOf(r);
+                    return e && e !== 'sent' ? (
+                      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[13px] font-semibold ${ENGAGEMENT_TONE[e]}`}>{engagementWords[e]}</span>
+                    ) : null;
+                  })()}
+                </span>
                 <span className="mt-0.5 block text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{detail(r)}</span>
               </span>
               <span />
@@ -430,6 +467,7 @@ function SendDrawer({
         )
       }
     >
+      {row && engagementOf(row) && <EmailTimeline row={row} />}
       {!row?.queueId ? (
         <DrawerSection title={t('admin.comms.log.bellOnlyTitle', 'In the portal bell')}>
           <p className="px-3.5 py-3 text-sm text-muted-foreground">{t('admin.comms.log.noEmail', 'No email was sent for this message. The client got it in the portal bell.')}</p>
@@ -477,6 +515,44 @@ function SendDrawer({
         <p className="text-sm text-muted-foreground">{t('admin.comms.log.noPreview', "Couldn't load the email.")}</p>
       )}
     </DrawerShell>
+  );
+}
+
+/**
+ * What happened to the email after it left, step by step: sent, delivered,
+ * opened (how many times), clicked. A step that hasn't happened is grey.
+ */
+function EmailTimeline({ row }: { row: LogRow }) {
+  const { t } = useAdminLanguage();
+  const { lang } = useBi();
+  const words = useEngagementWords();
+  const times = (n: number | undefined) => (n && n > 1 ? ` · ${t('admin.comms.log.eng.times', '{n} times').replace('{n}', String(n))}` : '');
+  const steps = [
+    { key: 'sent', label: words.sent, at: row.sentAt ?? row.at, done: true, extra: '' },
+    { key: 'delivered', label: words.delivered, at: row.deliveredAt, done: !!row.deliveredAt, extra: '' },
+    { key: 'opened', label: words.opened, at: row.openedAt, done: !!row.openedAt, extra: times(row.openCount) },
+    { key: 'clicked', label: words.clicked, at: row.clickedAt, done: !!row.clickedAt, extra: times(row.clickCount) },
+  ];
+  return (
+    <DrawerSection title={t('admin.comms.log.eng.title', 'What happened to the email')}>
+      <ol className="m-0 list-none px-3.5 py-2.5">
+        {steps.map((s, i) => (
+          <li key={s.key} className="relative flex items-start gap-3 pb-3 last:pb-0">
+            {i < steps.length - 1 && <span aria-hidden className={`absolute start-[7px] top-4 h-[calc(100%-8px)] w-0.5 ${steps[i + 1].done ? 'bg-green-500' : 'bg-border'}`} />}
+            <span aria-hidden className={`relative z-[1] mt-0.5 h-4 w-4 shrink-0 rounded-full border-2 ${s.done ? 'border-green-500 bg-green-500' : 'border-border bg-card'}`} />
+            <span className="min-w-0 text-sm">
+              <b className={s.done ? '' : 'font-normal text-muted-foreground'}>{s.label}</b>
+              <span className="block text-[13px] text-muted-foreground">
+                {s.done && s.at ? `${dateTime(s.at, lang)}${s.extra}` : t('admin.comms.log.eng.notYet', 'Not yet')}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ol>
+      <p className="m-0 px-3.5 pb-2.5 text-[12.5px] text-muted-foreground">
+        {t('admin.comms.log.eng.note', 'Opens are approximate: some email apps open emails by themselves, and some block the tracking. Delivered and clicks are exact.')}
+      </p>
+    </DrawerSection>
   );
 }
 
