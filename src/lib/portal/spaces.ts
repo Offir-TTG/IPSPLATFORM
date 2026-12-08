@@ -52,7 +52,8 @@ export type ClubSpace = {
   tagline: string | null;
   color: string;
   next: SpaceSession | null;
-  expert: { name: string; bio: string | null; avatarUrl: string | null } | null;
+  /** Every lecturer of the club, in order (the main one first). */
+  experts: { name: string; bio: string | null; avatarUrl: string | null }[];
   recordings: { lessonId: string; title: string; meta: string }[];
   membership: MembershipView | null;
 };
@@ -227,7 +228,7 @@ export async function loadClubSpace(userId: string, courseId: string): Promise<C
     tagline: course.description ? String(course.description).replace(/<[^>]+>/g, '').slice(0, 140) : null,
     color,
     next: nextSession(learning, [courseId], now),
-    expert: learning.instructorInfo.get(courseId) ?? null,
+    experts: learning.instructorInfo.get(courseId) ?? [],
     recordings,
     membership: await loadMembershipView(userId, enrollment.id, enrollment.product.club_name ?? course.title ?? enrollment.product.title, color),
   };

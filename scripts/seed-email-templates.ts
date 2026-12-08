@@ -2,7 +2,8 @@
  * Seed Email Templates Script
  * Seeds the database with system email templates
  *
- * Usage: npx ts-node scripts/seed-email-templates.ts [tenant-id]
+ * Usage: npx ts-node scripts/seed-email-templates.ts [tenant-id] [--only=<template.key>]
+ *   --only  adds just that one template (to every tenant when no tenant id is given)
  */
 
 import { createClient } from '@supabase/supabase-js';
@@ -53,7 +54,7 @@ async function seedTemplates(tenantId?: string) {
     console.log(`\n📧 Seeding templates for tenant: ${tid}`);
     console.log('='.repeat(60));
 
-    for (const template of SYSTEM_TEMPLATES) {
+    for (const template of SYSTEM_TEMPLATES.filter((tpl) => !onlyKey || tpl.key === onlyKey)) {
       try {
         // Check if template already exists
         const { data: existing } = await supabase
@@ -147,7 +148,8 @@ async function seedTemplates(tenantId?: string) {
 }
 
 // Run the script
-const tenantId = process.argv[2];
+const onlyKey = process.argv.find((a) => a.startsWith('--only='))?.slice('--only='.length);
+const tenantId = process.argv.slice(2).find((a) => !a.startsWith('--'));
 seedTemplates(tenantId)
   .then(() => process.exit(0))
   .catch((error) => {

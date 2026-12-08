@@ -1,6 +1,7 @@
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/server';
 import { directCourseIds as productCourseIds } from '@/lib/products/courseAccess';
+import { hebrewList, loadPortalInstructors } from '@/lib/lms/courseInstructors.server';
 
 /**
  * What a client is enrolled in and every published lesson behind it, read
@@ -121,19 +122,14 @@ export async function loadClientLearning(userId: string) {
   const courseById = new Map<string, any>((courses ?? []).map((c: any) => [c.id, c]));
 
   // Instructors: name beside sessions; bio and photo on a club's page.
-  const instructorIds = [...new Set((courses ?? []).map((c: any) => c.instructor_id).filter(Boolean))] as string[];
-  const { data: instructors } = instructorIds.length
-    ? await admin.from('users').select('id, first_name, last_name, bio, avatar_url').in('id', instructorIds)
-    : { data: [] as any[] };
+  // A course can have several lecturers: all their names beside sessions; each one's bio and photo on a club's page.
+  const people = await loadPortalInstructors(admin, courseIds);
   const instructorOfCourse = new Map<string, string>();
-  const instructorInfo = new Map<string, { name: string; bio: string | null; avatarUrl: string | null }>();
-  for (const c of courses ?? []) {
-    const u: any = (instructors ?? []).find((x: any) => x.id === c.instructor_id);
-    const name = u ? [u.first_name, u.last_name].filter(Boolean).join(' ') : '';
-    if (name) {
-      instructorOfCourse.set(c.id, name);
-      instructorInfo.set(c.id, { name, bio: u.bio ?? null, avatarUrl: u.avatar_url ?? null });
-    }
+  const instructorInfo = new Map<string, { name: string; bio: string | null; avatarUrl: string | null }[]>();
+  for (const [courseId, list] of people) {
+    if (!list.length) continue;
+    instructorOfCourse.set(courseId, hebrewList(list.map((p) => p.name)));
+    instructorInfo.set(courseId, list.map((p) => ({ name: p.name, bio: p.bio, avatarUrl: p.avatar })));
   }
 
   // Lessons per course, in module then lesson order.

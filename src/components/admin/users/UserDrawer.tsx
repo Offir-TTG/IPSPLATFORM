@@ -40,6 +40,7 @@ import { PasswordResetDialog } from '@/components/admin/users/PasswordResetDialo
 import { SetPasswordDialog } from '@/components/admin/users/SetPasswordDialog';
 import { DeactivateUserDialog } from '@/components/admin/users/DeactivateUserDialog';
 import { DeleteUserDialog } from '@/components/admin/users/DeleteUserDialog';
+import { PortalInviteDialog } from '@/components/admin/users/PortalInviteDialog';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { UserOverviewTab, type UserSummary } from '@/components/admin/users/activity/UserOverviewTab';
 import { UserActivityTab } from '@/components/admin/users/activity/UserActivityTab';
@@ -147,6 +148,7 @@ export function UserDrawer({
   const [setPwOpen, setSetPwOpen] = useState(false);
   const [deactivateOpen, setDeactivateOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [portalInviteOpen, setPortalInviteOpen] = useState(false);
   const [ownTab, setOwnTab] = useState<UserTabKey>('overview');
   const activeTab = tab ?? ownTab;
   // Unsaved profile edits: leaving the section or closing the drawer asks first.
@@ -392,6 +394,30 @@ export function UserDrawer({
                     <SectionLabel tab="overview">{tabLabel('overview')}</SectionLabel>
                   </AccordionTrigger>
                   <AccordionContent className={sectionBodyClass}>
+                  {/* Never signed in to the portal: send (or send again) the invitation. */}
+                  {summary.portal && !summary.portal.signed_in_at && status !== 'inactive' && status !== 'suspended' && (
+                    <div className="mb-5 flex flex-col gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/30">
+                      <p className="m-0 font-semibold text-amber-800 dark:text-amber-300">{t('admin.users.portal.never', 'Never signed in')}</p>
+                      <p className="m-0 text-sm text-foreground/80">
+                        {summary.portal.invited_at
+                          ? t('admin.users.portal.invitedOn', 'Invitation sent {date}').replace(
+                              '{date}',
+                              new Date(summary.portal.invited_at).toLocaleDateString(direction === 'rtl' ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
+                            )
+                          : t('admin.users.portal.notInvitedYet', 'No invitation sent yet.')}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setPortalInviteOpen(true)}
+                        className="inline-flex min-h-11 items-center gap-2 self-start rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+                      >
+                        <Mail className="h-4 w-4" aria-hidden />
+                        {summary.portal.invited_at
+                          ? t('admin.users.portal.sendAgain', 'Send again')
+                          : t('admin.users.invite.button', 'Send portal invitation')}
+                      </button>
+                    </div>
+                  )}
                   {/* Details */}
                   <dl className="m-0 grid gap-x-6 gap-y-3 sm:grid-cols-3">
                     {rows.map((row) => (
@@ -500,6 +526,7 @@ export function UserDrawer({
             <PasswordResetDialog open={resetPwOpen} onOpenChange={setResetPwOpen} user={dialogUser} />
             <SetPasswordDialog open={setPwOpen} onOpenChange={setSetPwOpen} user={dialogUser} />
             <DeactivateUserDialog open={deactivateOpen} onOpenChange={setDeactivateOpen} user={dialogUser} onUpdate={changed} />
+            <PortalInviteDialog open={portalInviteOpen} onOpenChange={setPortalInviteOpen} userIds={[userId]} onSent={changed} />
             <DeleteUserDialog
               open={deleteOpen}
               onOpenChange={setDeleteOpen}

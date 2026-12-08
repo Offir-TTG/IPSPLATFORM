@@ -1,6 +1,6 @@
 'use client';
 
-import type { CourseData } from './courseModel';
+import { instructorsOf, type CourseData } from './courseModel';
 
 const initials = (name: string) =>
   name
@@ -27,16 +27,21 @@ export function InstructorAvatar({ name, url, accent, size = 40 }: { name: strin
   );
 }
 
-/** A course's instructor, shown up front when the course is open (its description is in "על הקורס"). */
+/** A course's lecturers, one under the other, shown up front when the course is open (its description is in "על הקורס"). */
 export function CourseIntro({ course, accent }: { course: CourseData['course']; accent: string }) {
-  if (!course.instructor) return null;
+  const people = instructorsOf(course);
+  if (!people.length) return null;
   return (
-    <span className="flex items-center gap-2.5">
-      <InstructorAvatar name={course.instructor} url={course.instructor_avatar} accent={accent} />
-      <span className="flex flex-col leading-tight">
-        <span className="text-[12px] text-[#73698a]">מנחה</span>
-        <b className="text-[14.5px] text-[#221a2e]">{course.instructor}</b>
-      </span>
+    <span className="flex flex-col gap-2.5">
+      {people.map((p, i) => (
+        <span key={i} className="flex items-center gap-2.5">
+          <InstructorAvatar name={p.name} url={p.avatar} accent={accent} />
+          <span className="flex flex-col leading-tight">
+            <span className="text-[12px] text-[#73698a]">מנחה</span>
+            <b className="text-[14.5px] text-[#221a2e]">{p.name}</b>
+          </span>
+        </span>
+      ))}
     </span>
   );
 }

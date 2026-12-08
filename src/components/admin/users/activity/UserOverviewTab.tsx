@@ -41,6 +41,8 @@ export interface UserSummary {
   last_activity_at: string | null;
   /** No activity at all, so the drawer may offer "Delete user". */
   deletable?: boolean;
+  /** Portal sign-in: never signed in (null) and the last invitation sent. */
+  portal?: { signed_in_at: string | null; invited_at: string | null };
 }
 
 interface UserOverviewTabProps {

@@ -30,7 +30,7 @@ import {
   usePagedList,
 } from '@/components/admin/notifications/kit';
 import { stripHtml } from '@/components/admin/programs/types';
-import { OFFERED_COURSE_TYPES, COURSE_TYPE_FALLBACK, courseStatus, dateRange, dayOf, personName, type AdminCourse } from '@/components/admin/courses/types';
+import { OFFERED_COURSE_TYPES, COURSE_TYPE_FALLBACK, courseStatus, dateRange, dayOf, instructorNames, type AdminCourse } from '@/components/admin/courses/types';
 import { CourseDrawer, type CourseQuickAction } from '@/components/admin/courses/CourseDrawer';
 
 type StatusFilter = 'all' | 'published' | 'draft' | 'inactive';
@@ -350,7 +350,7 @@ export default function CoursesListPage() {
         >
           {paged.pageItems.map((c) => {
             const st = courseStatus(c);
-            const instructor = personName(c.instructor);
+            const instructor = instructorNames(c);
             return (
               <ListRow key={c.id} columns={COLS} onOpen={() => setOpenId(c.id)} label={c.title} rtl={rtl}>
                 <ListRowMain

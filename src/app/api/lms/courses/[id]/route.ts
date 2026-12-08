@@ -1,5 +1,6 @@
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { requireStaff } from '@/lib/auth/requireStaff';
+import { attachInstructors, cleanInstructorIds } from '@/lib/lms/courseInstructors.server';
 import { NextRequest, NextResponse } from 'next/server';
 
 // Reads request-scoped APIs (cookies / searchParams / dynamic params) —
@@ -81,9 +82,10 @@ export async function GET(
       return NextResponse.json({ error: 'Course not found' }, { status: 404 });
     }
 
+    const [withInstructors] = await attachInstructors(supabase, [course]);
     return NextResponse.json({
       success: true,
-      data: course,
+      data: withInstructors,
     });
   } catch (error) {
     console.error('Error in GET /api/lms/courses/[id]:', error);
@@ -136,6 +138,13 @@ export async function PATCH(
     const updates: Record<string, unknown> = {};
     for (const key of EDITABLE) {
       if (key in body) updates[key] = body[key] === '' ? null : body[key];
+    }
+    // All the course's lecturers, in order; the first one is also instructor_id.
+    if ('instructor_ids' in body) {
+      const ids = cleanInstructorIds(body.instructor_ids);
+      if (!ids) return NextResponse.json({ success: false, error: 'Invalid instructors' }, { status: 400 });
+      updates.instructor_ids = ids;
+      updates.instructor_id = ids[0] ?? null;
     }
     if (Object.keys(updates).length === 0) {
       return NextResponse.json({ success: false, error: 'No valid fields to update' }, { status: 400 });
@@ -210,9 +219,10 @@ export async function PATCH(
       }
     }
 
+    const [withInstructors] = await attachInstructors(db, [course]);
     return NextResponse.json({
       success: true,
-      data: course,
+      data: withInstructors,
     });
   } catch (error) {
     console.error('Error in PATCH /api/lms/courses/[id]:', error);

@@ -8,7 +8,8 @@ import { LessonPanel } from './LessonPanel';
 import { CourseGrades } from './CourseGrades';
 import { CourseAttendance } from './CourseAttendance';
 import { CourseOverviewCard } from './CourseOverviewCard';
-import { canJoin, categoryLabel, fileExt, fileUrlOf, fileKind, fileSize, hasHtmlText, hasLiveMeeting, plainText, sessionEnded, type CourseData, type Lesson, type Material } from './courseModel';
+import { canJoin, categoryLabel, fileExt, fileUrlOf, fileKind, fileSize, hasHtmlText, hasLiveMeeting, instructorsOf, plainText, sessionEnded, type CourseData, type Lesson, type Material } from './courseModel';
+import { RICH_BIO_CLASS, richBioHtml } from '@/lib/portal/richBio';
 
 /**
  * A course's content, shown inside whichever space holds it: a club, a
@@ -402,30 +403,33 @@ export function CourseWorkspace({
                 <span className="text-sm text-[#73698a]">אין תיאור עדיין.</span>
               )}
             </section>
-            {info.instructor && !hideInstructor && (
-              <section className={`${panel} p-4 lg:p-[22px] flex items-start gap-3.5`}>
-                {info.instructor_avatar ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={info.instructor_avatar} alt="" className="w-14 h-14 shrink-0 rounded-full object-cover" />
-                ) : (
-                  <span aria-hidden="true" className="w-14 h-14 shrink-0 rounded-full grid place-items-center text-white font-rubik font-bold text-[17px]" style={{ background: accent }}>
-                    {info.instructor
-                      .split(' ')
-                      .map((w) => w.charAt(0))
-                      .filter(Boolean)
-                      .slice(0, 2)
-                      .join('')}
-                  </span>
-                )}
-                <span className="flex flex-col gap-0.5 min-w-0">
-                  <span className="text-[12.5px] text-[#73698a]">מנחה</span>
-                  <b className="font-rubik font-semibold text-[17px]">{info.instructor}</b>
-                  {info.instructor_bio && plainText(info.instructor_bio) && (
-                    <span className="text-[13.5px] text-[#73698a] leading-[1.6] whitespace-pre-line">{plainText(info.instructor_bio)}</span>
+            {/* Each lecturer in their own card, one under the other. */}
+            {!hideInstructor &&
+              instructorsOf(info).map((p, i) => (
+                <section key={i} className={`${panel} p-4 lg:p-[22px] flex items-start gap-3.5`}>
+                  {p.avatar ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={p.avatar} alt="" className="w-14 h-14 shrink-0 rounded-full object-cover" />
+                  ) : (
+                    <span aria-hidden="true" className="w-14 h-14 shrink-0 rounded-full grid place-items-center text-white font-rubik font-bold text-[17px]" style={{ background: accent }}>
+                      {p.name
+                        .split(' ')
+                        .map((w) => w.charAt(0))
+                        .filter(Boolean)
+                        .slice(0, 2)
+                        .join('')}
+                    </span>
                   )}
-                </span>
-              </section>
-            )}
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[12.5px] text-[#73698a]">מנחה</span>
+                    <b className="font-rubik font-semibold text-[17px]">{p.name}</b>
+                    {/* The bio as written in the editor (headings, bold, lists...). */}
+                    {p.bio && plainText(p.bio) && (
+                      <div className={`text-[13.5px] text-[#73698a] leading-[1.6] ${RICH_BIO_CLASS}`} dangerouslySetInnerHTML={{ __html: richBioHtml(p.bio) }} />
+                    )}
+                  </div>
+                </section>
+              ))}
           </div>
           <div className="flex flex-col gap-4">
             <CourseOverviewCard statistics={statistics} />

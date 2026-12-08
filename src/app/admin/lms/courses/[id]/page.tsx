@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { CourseSettingsForm } from '@/components/admin/courses/CourseSettingsForm';
 import { AttendanceTab } from '@/components/admin/courses/attendance/AttendanceTab';
 import { GradesTab } from '@/components/admin/courses/grades/GradesTab';
-import { COURSE_TYPE_FALLBACK, courseStatus, dateRange, personName, type AdminCourse } from '@/components/admin/courses/types';
+import { COURSE_TYPE_FALLBACK, courseStatus, dateRange, instructorNames, type AdminCourse } from '@/components/admin/courses/types';
 import { stripHtml } from '@/components/admin/programs/types';
 import { StatusDot, kitButton } from '@/components/admin/notifications/kit';
 import {
@@ -1850,7 +1850,7 @@ export default function CourseBuilderPage() {
     .join(' · ');
   const subline = [
     full.program?.name || (full.is_standalone ? t('admin.courses.standaloneChip', 'Standalone') : ''),
-    personName(full.instructor) ? `${t('lms.courses.instructor', 'Instructor')}: ${personName(full.instructor)}` : '',
+    instructorNames(full) ? `${(full.instructors?.length ?? 0) > 1 ? t('admin.courses.instructors', 'Instructors') : t('lms.courses.instructor', 'Instructor')}: ${instructorNames(full)}` : '',
   ]
     .filter(Boolean)
     .join(' · ');

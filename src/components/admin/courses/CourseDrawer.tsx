@@ -16,7 +16,7 @@ import {
   drawerButton,
   drawerPrimary,
 } from '@/components/admin/drawer-kit';
-import { COURSE_TYPE_FALLBACK, courseStatus, dateRange, personName, type AdminCourse } from './types';
+import { COURSE_TYPE_FALLBACK, courseStatus, dateRange, instructorNames, type AdminCourse } from './types';
 
 export type CourseQuickAction = 'active' | 'published' | 'duplicate';
 
@@ -134,7 +134,10 @@ export function CourseDrawer({
             <DrawerDetails
               rows={[
                 { label: t('lms.courses.program', 'Program'), value: c.program?.name || t('admin.courses.noProgram', 'No program') },
-                { label: t('admin.courses.drawer.instructor', 'Instructor'), value: personName(c.instructor) || '—' },
+                {
+                  label: (c.instructors?.length ?? 0) > 1 ? t('admin.courses.instructors', 'Instructors') : t('admin.courses.drawer.instructor', 'Instructor'),
+                  value: instructorNames(c) || '—',
+                },
                 { label: t('admin.courses.col.dates', 'Dates'), value: dates || '—' },
                 { label: t('admin.courses.drawer.visible', 'Clients can see it'), value: c.is_active && c.is_published ? yes : no },
                 { label: t('admin.courses.standaloneChip', 'Standalone'), value: c.is_standalone ? yes : no },

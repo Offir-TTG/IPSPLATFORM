@@ -36,7 +36,19 @@ export interface AdminCourse {
   created_at?: string;
   program?: { id: string; name: string; is_active?: boolean } | null;
   instructor?: { id: string; first_name: string | null; last_name: string | null; email: string } | null;
+  /** All the course's lecturers, in order; the first is instructor_id. */
+  instructor_ids?: string[] | null;
+  /** The lecturers' names, in order (added by the course APIs). */
+  instructors?: { id: string; first_name: string | null; last_name: string | null; email: string }[];
 }
+
+/** All of a course's lecturer ids, in order (just instructor_id before the SQL ran). */
+export const instructorIdsOf = (c: Pick<AdminCourse, 'instructor_id' | 'instructor_ids'> | null | undefined): string[] =>
+  c?.instructor_ids?.length ? c.instructor_ids : c?.instructor_id ? [c.instructor_id] : [];
+
+/** "Dana Levi, Avi Cohen": every lecturer's name, in order. */
+export const instructorNames = (c: Pick<AdminCourse, 'instructor' | 'instructors'>): string =>
+  c.instructors?.length ? c.instructors.map((u) => personName(u)).filter(Boolean).join(', ') : personName(c.instructor);
 
 export interface Option {
   id: string;

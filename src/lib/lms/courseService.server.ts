@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { attachInstructors } from '@/lib/lms/courseInstructors.server';
 import type {
   Course,
   CourseFilter,
@@ -63,7 +64,8 @@ export const courseService = {
         return { success: false, error: error.message };
       }
 
-      return { success: true, data: data as Course[] };
+      // Every lecturer of each course, in order (the list and drawer show them all).
+      return { success: true, data: (await attachInstructors(supabase, (data ?? []) as any[])) as unknown as Course[] };
     } catch (error) {
       return {
         success: false,
@@ -255,6 +257,8 @@ export const courseService = {
           tenant_id: originalCourse.tenant_id,
           program_id: originalCourse.program_id,
           instructor_id: originalCourse.instructor_id,
+          // All lecturers (the column exists once its SQL ran).
+          ...(Array.isArray(originalCourse.instructor_ids) ? { instructor_ids: originalCourse.instructor_ids } : {}),
           title: newTitle || `${originalCourse.title} (Copy)`,
           description: originalCourse.description,
           access_tag: originalCourse.access_tag,

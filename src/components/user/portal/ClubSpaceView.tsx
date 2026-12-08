@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import type { ClubSpace } from '@/lib/portal/spaces';
 import { SpaceHero, SpaceTab } from './SpaceHero';
@@ -10,6 +10,7 @@ import { useUserProfile } from '@/hooks/useUserProfile';
 import { formatInTimezone, resolveDisplayTimezone } from '@/lib/datetime/timezone';
 import { CourseWorkspace, courseFileCount, useCourse } from './course/CourseWorkspace';
 import { HeroProgress } from './course/HeroProgress';
+import { RICH_BIO_CLASS, richBioHtml } from '@/lib/portal/richBio';
 
 type Tab = 'overview' | 'lessons' | 'files' | 'grades' | 'attendance' | 'membership';
 const TABS: Tab[] = ['overview', 'lessons', 'files', 'grades', 'attendance', 'membership'];
@@ -20,6 +21,66 @@ const h2 = 'm-0 text-[#221a2e] font-rubik font-semibold';
 function calendarUrl(title: string, start: string, end: string, details: string) {
   const z = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
   return `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: title, dates: `${z(start)}/${z(end)}`, details })}`;
+}
+
+/**
+ * One lecturer: photo (or initials), name and bio. A long bio shows three
+ * lines and "קראו עוד" opens the rest, "הצגת פחות" closes it again.
+ */
+function ExpertCard({ expert, accent }: { expert: ClubSpace['experts'][number]; accent: string }) {
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  const bioRef = useRef<HTMLDivElement>(null);
+  const bio = richBioHtml(expert.bio);
+  // Only a bio that doesn't fit in three lines gets the button.
+  useEffect(() => {
+    const el = bioRef.current;
+    if (el && !open) setLong(el.scrollHeight > el.clientHeight + 1);
+  }, [bio, open]);
+  // "נ״ב" for a Hebrew name; "EO" for a Latin one (the Hebrew mark between Latin letters flips their order).
+  const letters = expert.name
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]);
+  const initials = letters.every((l) => /[֐-׿]/.test(l)) ? letters.join('״') : letters.join('').toUpperCase();
+  // Closed: the first three lines beside the photo, with no blank lines or
+  // paragraph gaps. Open: the whole bio under the photo, across the card.
+  const bioBlock = bio && (
+    <div className="flex flex-col gap-1 min-w-0">
+      <div
+        ref={bioRef}
+        className={`text-[13.5px] text-[#73698a] leading-[1.6] ${RICH_BIO_CLASS} ${
+          open ? '' : 'max-h-[4.8em] overflow-hidden [&_p:empty]:hidden [&_p]:!mb-0 [&_ul]:!mb-0 [&_ol]:!mb-0 [&_h1]:!mb-0 [&_h2]:!mb-0 [&_h3]:!mb-0 [&_blockquote]:!mb-0'
+        }`}
+        dangerouslySetInnerHTML={{ __html: bio }}
+      />
+      {(long || open) && (
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="self-start border-0 bg-transparent p-0 font-semibold text-[13.5px]" style={{ color: '#5b3a8e' }}>
+          {open ? 'הצגת פחות' : 'קראו עוד'}
+        </button>
+      )}
+    </div>
+  );
+  return (
+    <section className={`${panel} gap-3`}>
+      <div className="flex gap-3.5 items-start">
+        {expert.avatarUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={expert.avatarUrl} alt="" className="w-[56px] h-[56px] rounded-full object-cover shrink-0" />
+        ) : (
+          <span className="w-[56px] h-[56px] rounded-full shrink-0 text-white font-rubik font-bold text-[17px] leading-[56px] text-center" style={{ background: accent, direction: /[A-Za-z]/.test(initials) ? 'ltr' : 'rtl' }} aria-hidden="true">
+            {initials}
+          </span>
+        )}
+        <div className={`flex flex-col gap-1 min-w-0 ${open ? 'self-center' : ''}`}>
+          <b className="font-rubik font-semibold text-[17px]">{expert.name}</b>
+          {!open && bioBlock}
+        </div>
+      </div>
+      {open && bioBlock}
+    </section>
+  );
 }
 
 /**
@@ -51,13 +112,6 @@ export function ClubSpaceView({ space, serverNow }: { space: ClubSpace; serverNo
   const nextWhen = n ? formatInTimezone(n.start, tz, { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }, 'he-IL') : '';
   const opensLabel = n ? formatInTimezone(new Date(opensAt).toISOString(), tz, { hour: '2-digit', minute: '2-digit', hour12: false }, 'he-IL') : '';
   const btn = 'border-0 text-white no-underline font-semibold text-sm px-[18px] py-3 rounded-xl text-center';
-  // "נ״ב" for a Hebrew name; "EO" for a Latin one (the Hebrew mark between Latin letters flips their order).
-  const letters = (space.expert?.name ?? '')
-    .split(' ')
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]);
-  const initials = letters.every((l) => /[֐-׿]/.test(l)) ? letters.join('״') : letters.join('').toUpperCase();
   const filesCount = courseFileCount(course.data);
   // Grades / attendance only when the club's course uses them (Course → Settings).
   // Only once the course has loaded and says so: "not loaded yet" isn't "on"
@@ -139,26 +193,18 @@ export function ClubSpaceView({ space, serverNow }: { space: ClubSpace; serverNo
                 <div className="text-[#73698a]">המפגש הבא יפורסם בקרוב. בינתיים, כל ההקלטות מחכות כאן.</div>
               )}
             </section>
-            {space.expert && (
-              <section className={`${panel} !flex-row gap-3.5 items-center`}>
-                {space.expert.avatarUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={space.expert.avatarUrl} alt="" className="w-[56px] h-[56px] rounded-full object-cover shrink-0" />
-                ) : (
-                  <span className="w-[56px] h-[56px] rounded-full shrink-0 text-white font-rubik font-bold text-[17px] leading-[56px] text-center" style={{ background: c, direction: /[A-Za-z]/.test(initials) ? 'ltr' : 'rtl' }} aria-hidden="true">
-                    {initials}
-                  </span>
-                )}
-                <span className="flex flex-col gap-1 min-w-0">
-                  <b className="font-rubik font-semibold text-[17px]">{space.expert.name}</b>
-                  {space.expert.bio && <span className="text-[13.5px] text-[#73698a] line-clamp-4">{space.expert.bio.replace(/<[^>]+>/g, '')}</span>}
-                </span>
-              </section>
+            {/* The lecturers, one under the other. */}
+            {space.experts.length > 0 && (
+              <div className="flex flex-col gap-4">
+                {space.experts.map((e, i) => (
+                  <ExpertCard key={i} expert={e} accent={c} />
+                ))}
+              </div>
             )}
           </div>
 
           {/* About the club: description, the course overview, grades and attendance. */}
-          <CourseWorkspace course={course} part="about" accent={c} listTitle="המפגשים" hideInstructor={!!space.expert} onOpenPart={(p) => setTab(p as Tab)} />
+          <CourseWorkspace course={course} part="about" accent={c} listTitle="המפגשים" hideInstructor={space.experts.length > 0} onOpenPart={(p) => setTab(p as Tab)} />
 
           <section className={`${panel} gap-3.5`}>
             <div className="flex justify-between items-baseline gap-3">

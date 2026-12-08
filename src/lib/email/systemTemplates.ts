@@ -1272,6 +1272,72 @@ If you have questions, please contact support.
     },
   },
 
+  {
+    key: 'system.portal_invitation',
+    name: 'Portal invitation',
+    category: 'system',
+    description: 'Sent from Settings > Users to a client who has never signed in: choose a password and sign in',
+    variables: [
+      { name: 'userName', description: 'First name', example: 'Dana', required: true, type: 'string' },
+      { name: 'inviteUrl', description: 'Link to choose a password and sign in', example: 'https://...', required: true, type: 'url' },
+      { name: 'expiresInDays', description: 'Days until the link stops working', example: '14', required: true, type: 'number' },
+      { name: 'organizationName', description: 'Organization name', example: 'IPS Platform', required: true, type: 'string' },
+      { name: 'portalUrl', description: 'The portal address', example: 'https://portal.example.com', required: false, type: 'url' },
+    ],
+    versions: {
+      en: {
+        subject: 'Your access to the {{organizationName}} portal is ready',
+        bodyHtml: `
+<div style="font-family:Arial,sans-serif;font-size:16px;line-height:1.7;color:#1f1a24">
+  <p style="font-size:20px;font-weight:bold;margin:0 0 12px">Hi {{userName}},</p>
+  <p>Your access to the {{organizationName}} portal is ready. Your meetings, recordings and materials are all there.</p>
+  <p>To sign in for the first time, choose a password:</p>
+  <p style="margin:28px 0"><a href="{{inviteUrl}}" style="display:inline-block;background:#6b3f8f;color:#ffffff;padding:14px 28px;border-radius:10px;text-decoration:none;font-weight:bold">Choose a password and sign in</a></p>
+  <p style="font-size:14px;color:#5f5869">The link works for {{expiresInDays}} days. After that, sign in at the portal with your email and password, or choose "Forgot password".</p>
+  <p style="font-size:14px;color:#5f5869">Questions? Just reply to this email.</p>
+</div>
+        `,
+        bodyText: `
+Hi {{userName}},
+
+Your access to the {{organizationName}} portal is ready. Your meetings, recordings and materials are all there.
+
+To sign in for the first time, choose a password:
+{{inviteUrl}}
+
+The link works for {{expiresInDays}} days. After that, sign in at the portal with your email and password, or choose "Forgot password".
+
+Questions? Just reply to this email.
+        `,
+      },
+      he: {
+        subject: 'הגישה שלך לפורטל של {{organizationName}} מוכנה',
+        bodyHtml: `
+<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px;line-height:1.7;color:#1f1a24;text-align:right">
+  <p style="font-size:20px;font-weight:bold;margin:0 0 12px">שלום {{userName}},</p>
+  <p>הגישה שלך לפורטל של {{organizationName}} מוכנה. בפורטל יש את המפגשים, ההקלטות והחומרים.</p>
+  <p>כדי להיכנס בפעם הראשונה, צריך לבחור סיסמה:</p>
+  <p style="margin:28px 0"><a href="{{inviteUrl}}" style="display:inline-block;background:#6b3f8f;color:#ffffff;padding:14px 28px;border-radius:10px;text-decoration:none;font-weight:bold">בחירת סיסמה וכניסה לפורטל</a></p>
+  <p style="font-size:14px;color:#5f5869">הקישור בתוקף {{expiresInDays}} יום. אחר כך אפשר להיכנס לפורטל עם האימייל והסיסמה, או לבחור "שכחתי סיסמה".</p>
+  <p style="font-size:14px;color:#5f5869">שאלות? פשוט עונים לאימייל הזה.</p>
+</div>
+        `,
+        bodyText: `
+שלום {{userName}},
+
+הגישה שלך לפורטל של {{organizationName}} מוכנה. בפורטל יש את המפגשים, ההקלטות והחומרים.
+
+כדי להיכנס בפעם הראשונה, צריך לבחור סיסמה:
+{{inviteUrl}}
+
+הקישור בתוקף {{expiresInDays}} יום. אחר כך אפשר להיכנס לפורטל עם האימייל והסיסמה, או לבחור "שכחתי סיסמה".
+
+שאלות? פשוט עונים לאימייל הזה.
+        `,
+      },
+    },
+  },
+
   // ============================================================================
   // NOTIFICATION TEMPLATES
   // ============================================================================

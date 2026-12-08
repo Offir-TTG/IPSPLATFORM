@@ -4,6 +4,7 @@ import { withAuth } from '@/lib/middleware/auth';
 import { productOpensCourse } from '@/lib/products/courseAccess';
 import { loadCoursePlaces } from '@/lib/portal/coursePlaces';
 import { ALL_FEATURES, loadCourseFeatures } from '@/lib/lms/courseFeatures';
+import { hebrewList, loadPortalInstructors } from '@/lib/lms/courseInstructors.server';
 
 export const dynamic = 'force-dynamic';
 
@@ -342,21 +343,11 @@ export const GET = withAuth(
       // the instructor directly with the admin client. Authorization is
       // already gated by withAuth + the enrollment check below; we only
       // surface the instructor's display name.
-      let instructorName: string | null = null;
-      let instructorAvatar: string | null = null;
-      let instructorBio: string | null = null;
-      if (course.instructor_id) {
-        const { data: instructorRow } = await adminClient
-          .from('users')
-          .select('first_name, last_name, avatar_url, bio')
-          .eq('id', course.instructor_id)
-          .maybeSingle();
-        if (instructorRow) {
-          instructorName = `${instructorRow.first_name || ''} ${instructorRow.last_name || ''}`.trim() || null;
-          instructorAvatar = instructorRow.avatar_url || null;
-          instructorBio = (instructorRow as any).bio || null;
-        }
-      }
+      // Every lecturer, in order; the single fields keep the first one (and all the names).
+      const instructors = (await loadPortalInstructors(adminClient, [course.id])).get(course.id) ?? [];
+      const instructorName = instructors.length ? hebrewList(instructors.map((p) => p.name)) : null;
+      const instructorAvatar = instructors[0]?.avatar ?? null;
+      const instructorBio = instructors[0]?.bio ?? null;
 
       // Fetch course materials
       const { data: materials } = await supabase
@@ -461,6 +452,7 @@ export const GET = withAuth(
             instructor: instructorName,
             instructor_avatar: instructorAvatar,
             instructor_bio: instructorBio,
+            instructors,
             // Whether this course shows grades / attendance to clients (Course → Settings).
             features: (await loadCourseFeatures(createAdminClient(), [course.id])).get(course.id) ?? ALL_FEATURES,
           },

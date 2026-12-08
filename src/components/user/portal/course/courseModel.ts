@@ -85,8 +85,19 @@ export interface CoursePlaces {
   color: string;
 }
 
+/** One of a course's lecturers. */
+export interface CourseInstructorInfo {
+  name: string;
+  avatar: string | null;
+  bio: string | null;
+}
+
+/** The course's lecturers, in order (the single instructor fields before there were several). */
+export const instructorsOf = (c: CourseData['course']): CourseInstructorInfo[] =>
+  c.instructors?.length ? c.instructors : c.instructor ? [{ name: c.instructor, avatar: c.instructor_avatar, bio: c.instructor_bio ?? null }] : [];
+
 export interface CourseData {
-  course: { id: string; title: string; description: string | null; image_url: string | null; instructor: string | null; instructor_avatar: string | null; instructor_bio?: string | null; features?: { grades: boolean; attendance: boolean } };
+  course: { id: string; title: string; description: string | null; image_url: string | null; instructor: string | null; instructor_avatar: string | null; instructor_bio?: string | null; instructors?: CourseInstructorInfo[]; features?: { grades: boolean; attendance: boolean } };
   enrollment: any;
   modules: Module[];
   progress: {

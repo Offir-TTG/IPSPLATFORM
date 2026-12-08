@@ -56,6 +56,11 @@ export async function GET(request: NextRequest) {
     const limit = parseInt(searchParams.get('limit') || '10');
 
     const statusValue = statusFilter === 'active' || statusFilter === 'inactive' || statusFilter === 'suspended' ? statusFilter : null;
+    // "Enrolled in" (an active enrollment in this product) and "Never signed in to the portal".
+    const productFilter = searchParams.get('product_id');
+    const neverSignedIn = searchParams.get('portal') === 'never';
+    // All matching ids instead of a page, for "select everyone in the filter".
+    const idsOnly = searchParams.get('ids_only') === '1';
 
     // Build query for tenant_users. Normally without the status filter, so
     // each status can be counted from the same rows (filtered below).
@@ -161,6 +166,38 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    // Enrolled in a product: an active enrollment in it.
+    if (productFilter) {
+      const enrolled = new Set<string>();
+      const ids = tenantUsers.map((tu) => tu.user_id);
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data: rows } = await adminClient
+          .from('enrollments')
+          .select('user_id')
+          .eq('tenant_id', tenant.id)
+          .eq('product_id', productFilter)
+          .eq('status', 'active')
+          .in('user_id', ids.slice(i, i + 200));
+        for (const r of rows ?? []) if (r.user_id) enrolled.add(r.user_id);
+      }
+      tenantUsers = tenantUsers.filter((tu) => enrolled.has(tu.user_id));
+    }
+
+    // When each person last signed in (Supabase's own record: users has no such
+    // column, so "Last active" read nothing) and when they were last invited.
+    const { lastSignIns, lastInvites } = await import('@/lib/users/portalInvite');
+    const [signIns, invites] = await Promise.all([
+      lastSignIns(adminClient),
+      lastInvites(adminClient, tenant.id, tenantUsers.map((tu) => tu.user_id)),
+    ]);
+    tenantUsers = tenantUsers.map((tu) => ({
+      ...tu,
+      users: { ...tu.users, last_sign_in_at: signIns.get(tu.user_id) ?? null },
+      portal_invited_at: invites.get(tu.user_id) ?? null,
+    }));
+    const neverCount = tenantUsers.filter((tu) => !tu.users.last_sign_in_at).length;
+    if (neverSignedIn) tenantUsers = tenantUsers.filter((tu) => !tu.users.last_sign_in_at);
+
     // Status counts for this search and role, then the status filter.
     const counts = complete
       ? {
@@ -168,13 +205,18 @@ export async function GET(request: NextRequest) {
           active: tenantUsers.filter((tu) => tu.status === 'active').length,
           inactive: tenantUsers.filter((tu) => tu.status === 'inactive').length,
           suspended: tenantUsers.filter((tu) => tu.status === 'suspended').length,
+          never: neverCount,
         }
       : undefined;
     if (statusValue && complete) {
       tenantUsers = tenantUsers.filter((tu) => tu.status === statusValue);
     }
 
-    const count = search || (statusValue && complete) ? tenantUsers.length : totalCount || 0;
+    if (idsOnly) {
+      return NextResponse.json({ success: true, data: { ids: tenantUsers.map((tu) => tu.user_id) } });
+    }
+
+    const count = search || productFilter || neverSignedIn || (statusValue && complete) ? tenantUsers.length : totalCount || 0;
 
     // Apply pagination
     const from = (page - 1) * limit;

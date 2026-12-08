@@ -679,6 +679,7 @@ export function ListPanel({
   toolbar,
   pills,
   extra,
+  bar,
   columns,
   head,
   state,
@@ -690,6 +691,8 @@ export function ListPanel({
   pills?: ReactNode;
   /** Extra filters that open under the pills (e.g. "More filters"). */
   extra?: ReactNode;
+  /** A bar above the rows, e.g. what to do with the ticked rows. */
+  bar?: ReactNode;
   columns: string;
   head: ReactNode[];
   /** Loading, empty, no results or error, shown instead of the rows. */
@@ -704,6 +707,7 @@ export function ListPanel({
         <div className="-mt-1 flex items-center gap-2 overflow-x-auto px-4 pb-3.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{pills}</div>
       )}
       {extra && <div className="border-t border-border bg-muted/30 px-4 py-4">{extra}</div>}
+      {bar}
       {state ?? (
         <>
           <div

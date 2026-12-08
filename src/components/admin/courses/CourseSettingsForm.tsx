@@ -11,7 +11,7 @@ import { useAdminLanguage } from '@/context/AppContext';
 import { SaveBar, saveBarText, useLeaveGuard } from '@/components/admin/notifications/kit';
 import { StepWizard, WizardField, useStepWizard } from '@/components/admin/wizard/StepWizard';
 import { stripHtml } from '@/components/admin/programs/types';
-import { OFFERED_COURSE_TYPES, COURSE_TYPE_FALLBACK, dayOf, loadCourseOptions, personName, type AdminCourse, type Option } from './types';
+import { OFFERED_COURSE_TYPES, COURSE_TYPE_FALLBACK, dayOf, instructorIdsOf, loadCourseOptions, personName, type AdminCourse, type Option } from './types';
 
 // Keep in step with /api/lms/courses/upload-image.
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -52,7 +52,8 @@ interface FormState {
   image_url: string;
   is_standalone: boolean;
   program_id: string;
-  instructor_id: string;
+  /** Every lecturer, in the order picked; the first is the main one (instructor_id). */
+  instructor_ids: string[];
   start_date: string;
   end_date: string;
   is_active: boolean;
@@ -69,7 +70,7 @@ function fromCourse(c: AdminCourse | null): FormState {
     image_url: c?.image_url ?? '',
     is_standalone: c?.is_standalone ?? false,
     program_id: c?.program_id ?? '',
-    instructor_id: c?.instructor_id ?? '',
+    instructor_ids: instructorIdsOf(c),
     start_date: dayOf(c?.start_date),
     end_date: dayOf(c?.end_date),
     is_active: c?.is_active ?? true,
@@ -168,7 +169,12 @@ export function CourseSettingsForm({
   }, [programs, course]);
   const instructorOptions = useMemo(() => {
     const list = [...instructors];
-    if (course?.instructor_id && !list.some((p) => p.id === course.instructor_id)) list.unshift({ id: course.instructor_id, label: personName(course.instructor) || course.instructor_id });
+    const known = course?.instructors?.length ? course.instructors : course?.instructor ? [course.instructor] : [];
+    for (const id of [...instructorIdsOf(course)].reverse()) {
+      if (list.some((p) => p.id === id)) continue;
+      const u = known.find((x) => x.id === id);
+      list.unshift({ id, label: personName(u) || id });
+    }
     return list;
   }, [instructors, course]);
 
@@ -176,7 +182,11 @@ export function CourseSettingsForm({
     () =>
       !!imageFile ||
       (Object.keys(form) as (keyof FormState)[]).some((k) =>
-        k === 'description' ? normDescription(form.description) !== normDescription(saved.description) : form[k] !== saved[k],
+        k === 'description'
+          ? normDescription(form.description) !== normDescription(saved.description)
+          : k === 'instructor_ids'
+            ? form.instructor_ids.join() !== saved.instructor_ids.join()
+            : form[k] !== saved[k],
       ),
     [form, saved, imageFile],
   );
@@ -270,7 +280,7 @@ export function CourseSettingsForm({
       description: normDescription(form.description) || null,
       is_standalone: form.is_standalone,
       program_id: form.is_standalone ? null : form.program_id || null,
-      instructor_id: form.instructor_id || null,
+      instructor_id: form.instructor_ids[0] || null,
       start_date: form.start_date || null,
       end_date: form.end_date || null,
       is_active: form.is_active,
@@ -278,6 +288,10 @@ export function CourseSettingsForm({
       // Sent only when changed: the columns may not exist before their SQL runs.
       ...(form.uses_grades !== (course?.uses_grades ?? true) ? { uses_grades: form.uses_grades } : {}),
       ...(form.uses_attendance !== (course?.uses_attendance ?? true) ? { uses_attendance: form.uses_attendance } : {}),
+      // All lecturers: sent when changed and the column exists (or more than one was picked).
+      ...(form.instructor_ids.join() !== instructorIdsOf(course).join() && (Array.isArray(course?.instructor_ids) || form.instructor_ids.length > 1)
+        ? { instructor_ids: form.instructor_ids }
+        : {}),
     };
     try {
       if (!course) {
@@ -285,7 +299,7 @@ export function CourseSettingsForm({
         const res = await fetch('/api/lms/courses', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...body, instructor_id: body.instructor_id || undefined, image_url: null }),
+          body: JSON.stringify({ ...body, instructor_ids: undefined, instructor_id: body.instructor_id || undefined, image_url: null }),
         });
         const result = await res.json().catch(() => ({}));
         if (!res.ok || !result.success) throw new Error(errorText(result.error, t('lms.courses.error.create_failed', 'Failed to create course')));
@@ -295,6 +309,7 @@ export function CourseSettingsForm({
         const features = {
           ...('uses_grades' in body ? { uses_grades: (body as any).uses_grades } : {}),
           ...('uses_attendance' in body ? { uses_attendance: (body as any).uses_attendance } : {}),
+          ...('instructor_ids' in body ? { instructor_ids: (body as any).instructor_ids } : {}),
         };
         if (Object.keys(features).length) {
           await fetch(`/api/lms/courses/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(features) });
@@ -353,7 +368,7 @@ export function CourseSettingsForm({
         ...course,
         ...result.data,
         program: program ? { id: program.id, name: program.label } : null,
-        instructor: instructor ? { id: instructor.id, first_name: instructor.label, last_name: '', email: '' } : null,
+        instructor: result.data.instructors?.[0] ?? (instructor ? { id: instructor.id, first_name: instructor.label, last_name: '', email: '' } : null),
       });
     } catch (error) {
       toast({
@@ -485,14 +500,28 @@ export function CourseSettingsForm({
               />
             </WizardField>
 
-            {/* Instructor: people cards, the first one being "No instructor" */}
-            <WizardField label={t('lms.courses.instructor', 'Instructor')} hint={isNew ? t('admin.courses.form.instructorNewHint', 'Empty = you') : undefined}>
+            {/* Lecturers: people cards, pick one or more; the first one is "No instructor" */}
+            <WizardField
+              label={t('admin.courses.instructors', 'Instructors')}
+              hint={[
+                t('admin.courses.form.instructorsHint', 'Pick one or more. The first one you pick is the main lecturer (the instructor link and Zoom).'),
+                isNew ? t('admin.courses.form.instructorNewHint', 'Empty = you') : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
               <ChoiceCards
-                label={t('lms.courses.instructor', 'Instructor')}
+                label={t('admin.courses.instructors', 'Instructors')}
                 searchLabel={t('admin.courses.form.searchInstructor', 'Search an instructor')}
                 noMatch={t('admin.courses.form.noInstructorMatch', 'No instructor matches')}
-                value={form.instructor_id || NONE}
-                onChange={(v) => set('instructor_id', v === NONE ? '' : v)}
+                multiple
+                value={form.instructor_ids.length ? form.instructor_ids : [NONE]}
+                mainBadge={form.instructor_ids.length > 1 ? form.instructor_ids[0] : undefined}
+                mainLabel={t('admin.courses.form.mainInstructor', 'Main')}
+                onChange={(v) => {
+                  if (v === NONE) set('instructor_ids', []);
+                  else set('instructor_ids', form.instructor_ids.includes(v) ? form.instructor_ids.filter((x) => x !== v) : [...form.instructor_ids, v]);
+                }}
                 options={[
                   {
                     value: NONE,
@@ -566,8 +595,9 @@ function Initials({ name }: { name: string }) {
 }
 
 /**
- * Pick one, as cards instead of a dropdown: an icon, the name, and an optional
- * hint. Long lists get a search box; pinned cards (like "Standalone") always show.
+ * Pick one (or, with `multiple`, several), as cards instead of a dropdown: an
+ * icon, the name, and an optional hint. Long lists get a search box; pinned
+ * cards (like "Standalone") always show. `mainBadge` marks one chosen card.
  */
 function ChoiceCards({
   label,
@@ -578,33 +608,40 @@ function ChoiceCards({
   options,
   invalid,
   empty,
+  multiple,
+  mainBadge,
+  mainLabel,
 }: {
   label: string;
   searchLabel: string;
   noMatch: string;
-  value: string;
+  value: string | string[];
   onChange: (v: string) => void;
   options: { value: string; label: string; hint?: string; icon: ReactNode; pinned?: boolean }[];
   invalid?: boolean;
   empty?: string;
+  multiple?: boolean;
+  mainBadge?: string;
+  mainLabel?: string;
 }) {
   const [query, setQuery] = useState('');
+  const chosen = Array.isArray(value) ? value : [value];
   const searchable = options.filter((o) => !o.pinned).length > 6;
   const q = query.trim().toLowerCase();
-  const shown = options.filter((o) => o.pinned || o.value === value || !q || o.label.toLowerCase().includes(q));
+  const shown = options.filter((o) => o.pinned || chosen.includes(o.value) || !q || o.label.toLowerCase().includes(q));
   return (
     <div className="space-y-2.5">
       {searchable && (
         <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={searchLabel} aria-label={searchLabel} className="h-11" />
       )}
-      <div role="radiogroup" aria-label={label} aria-invalid={invalid || undefined} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      <div role={multiple ? 'group' : 'radiogroup'} aria-label={label} aria-invalid={invalid || undefined} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {shown.map((o) => {
-          const on = value === o.value;
+          const on = chosen.includes(o.value);
           return (
             <button
               key={o.value}
               type="button"
-              role="radio"
+              role={multiple ? 'checkbox' : 'radio'}
               aria-checked={on}
               onClick={() => onChange(o.value)}
               className={`flex min-h-[64px] items-center gap-3 rounded-xl border px-3 py-2.5 text-start transition-colors ${
@@ -612,16 +649,27 @@ function ChoiceCards({
               }`}
             >
               <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${on ? 'bg-primary text-primary-foreground' : 'bg-primary/10 text-primary'}`}>{o.icon}</span>
-              <span className="min-w-0">
+              <span className="min-w-0 flex-1">
                 <span className={`block text-sm font-semibold [overflow-wrap:anywhere] ${on ? 'text-primary' : ''}`}>{o.label}</span>
                 {o.hint && <span className="block text-[12.5px] text-muted-foreground">{o.hint}</span>}
               </span>
+              {mainBadge === o.value && mainLabel && (
+                <span className="shrink-0 rounded-full bg-primary px-2 py-0.5 text-[11.5px] font-bold text-primary-foreground">{mainLabel}</span>
+              )}
+              {multiple && !o.pinned && (
+                <span
+                  aria-hidden
+                  className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[13px] font-bold leading-none ${on ? 'border-primary bg-primary text-primary-foreground' : 'border-border'}`}
+                >
+                  {on ? '✓' : ''}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
       {empty && <p className="text-sm text-muted-foreground">{empty}</p>}
-      {q && shown.every((o) => o.pinned || o.value === value) && <p className="text-sm text-muted-foreground">{noMatch}</p>}
+      {q && shown.every((o) => o.pinned || chosen.includes(o.value)) && <p className="text-sm text-muted-foreground">{noMatch}</p>}
     </div>
   );
 }

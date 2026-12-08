@@ -62,6 +62,22 @@ export async function GET(
     const activity = await getUserActivity(admin, params.id);
     data.deletable = activity.deletable && params.id !== user.id && data.user.role !== 'super_admin';
 
+    // The portal card: never signed in, and the last invitation (if any).
+    const [{ data: authUser }, { data: lastInvite }] = await Promise.all([
+      admin.auth.admin.getUserById(params.id),
+      admin
+        .from('portal_invitations')
+        .select('sent_at')
+        .eq('user_id', params.id)
+        .order('sent_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
+    data.portal = {
+      signed_in_at: authUser?.user?.last_sign_in_at ?? null,
+      invited_at: lastInvite?.sent_at ?? null,
+    };
+
     return NextResponse.json(data);
   } catch (error) {
     console.error(`Error in GET /api/admin/users/${params.id}/summary:`, error);
