@@ -144,7 +144,8 @@ export async function sendPortalInvites(
       continue;
     }
 
-    const rendered = await renderInvite(tenantId, organizationName, person, `${portalLinkBase()}/welcome/${token}`);
+    const inviteUrl = `${portalLinkBase()}/welcome/${token}`;
+    const rendered = await renderInvite(tenantId, organizationName, person, inviteUrl);
     if (!rendered) {
       await admin.from('portal_invitations').delete().eq('id', row.id);
       return { sent, failed: failed + (plan.send.length - sent - failed), error: 'no_template' };
@@ -154,7 +155,18 @@ export async function sendPortalInvites(
     const result = await sendEmail({ tenantId, to: person.email, subject: rendered.subject, html: rendered.bodyHtml, text: rendered.bodyText });
     await admin.from('portal_invitations').update({ email_ok: !!result.success }).eq('id', row.id);
     // In Communications > Send log, as a system message.
-    await logDirectEmail({ tenantId, userId: person.id, toEmail: person.email, title: rendered.subject, ok: !!result.success, error: result.error });
+    // The copy kept for the send log has the personal link taken out: opening
+    // it from the admin must not sign anyone in as this person.
+    const hide = (s: string) => s.split(inviteUrl).join(`${portalLinkBase()}/welcome/…`);
+    await logDirectEmail({
+      tenantId,
+      userId: person.id,
+      toEmail: person.email,
+      title: rendered.subject,
+      ok: !!result.success,
+      error: result.error,
+      email: { html: hide(rendered.bodyHtml), text: hide(rendered.bodyText ?? ''), toName: person.first_name, messageId: result.messageId },
+    });
     if (result.success) sent++;
     else failed++;
   }

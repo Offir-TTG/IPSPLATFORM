@@ -286,14 +286,20 @@ export default function UsersPage() {
     });
   const pageIds = users.map((u) => u.user_id);
   const pageAllTicked = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
-  const togglePage = () =>
-    setSelected((cur) => {
-      const next = new Set(cur);
-      if (pageAllTicked) pageIds.forEach((id) => next.delete(id));
-      else pageIds.forEach((id) => next.add(id));
-      return next;
-    });
-  const selectAllMatching = async () => {
+  // The tick in the header picks everyone in the filter, on every page, not
+  // just the rows showing; ticking it again clears the selection.
+  const togglePage = () => {
+    if (pageAllTicked) {
+      setSelected(new Set());
+      return;
+    }
+    if (total > pageIds.length) {
+      void selectAllMatching();
+      return;
+    }
+    setSelected(new Set(pageIds));
+  };
+  async function selectAllMatching() {
     setSelectingAll(true);
     try {
       const response = await fetch(`/api/admin/tenant/users?${query({ ids_only: '1', ...(status !== 'all' && { status }) })}`);
@@ -304,7 +310,7 @@ export default function UsersPage() {
     } finally {
       setSelectingAll(false);
     }
-  };
+  }
   const checkbox = 'h-[18px] w-[18px] cursor-pointer accent-[hsl(var(--primary))]';
   const toggleStatus = (s: StatusFilter) => setStatus((cur) => (cur === s ? 'all' : s));
   const filteredNow = t('admin.list.filteredNow', 'Filtered now');

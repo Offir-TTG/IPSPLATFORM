@@ -491,15 +491,52 @@ export async function logDirectEmail(args: {
   ok: boolean;
   error?: string | null;
   source?: 'system' | 'contact';
+  /**
+   * The email itself, kept as a sent row in the queue (never sent again). The
+   * send log can then show it, and Resend's reports find it by messageId, so
+   * delivered / opened / clicked show too. Leave out for emails whose body
+   * must not be stored (a password-reset link).
+   */
+  email?: { html: string; text?: string; toName?: string | null; messageId?: string | null };
 }): Promise<void> {
-  await logExternalSend({
-    tenantId: args.tenantId,
-    userId: args.userId ?? null,
-    toEmail: args.toEmail,
-    source: args.source ?? 'system',
-    category: 'system',
-    title: args.title,
-    outcome: args.ok ? 'email_only' : 'email_failed',
-    reason: args.ok ? null : 'send_error',
-  });
+  const db = createAdminClient();
+  let emailQueueId: string | null = null;
+  if (args.email) {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const { error } = await db.from('email_queue').insert({
+      id,
+      tenant_id: args.tenantId,
+      to_email: args.toEmail,
+      to_name: args.email.toName ?? null,
+      user_id: args.userId ?? null,
+      subject: noHandlebars(args.title),
+      body_html: noHandlebars(args.email.html),
+      body_text: noHandlebars(args.email.text ?? ''),
+      template_variables: {},
+      priority: 'normal',
+      status: args.ok ? 'sent' : 'failed',
+      ...(args.ok ? { sent_at: now } : { failed_at: now, error_message: args.error ?? 'Send failed' }),
+      smtp_message_id: args.email.messageId ?? null,
+      trigger_type: 'manual',
+    });
+    if (error) console.error('[messaging] could not keep the sent email', error.message);
+    else emailQueueId = id;
+  }
+  const logId = await logExternalSend(
+    {
+      tenantId: args.tenantId,
+      userId: args.userId ?? null,
+      toEmail: args.toEmail,
+      source: args.source ?? 'system',
+      category: 'system',
+      title: args.title,
+      outcome: args.ok ? 'email_only' : 'email_failed',
+      reason: args.ok ? null : 'send_error',
+      emailQueueId,
+    },
+    db,
+  );
+  // Linked both ways, so the queue row isn't listed a second time.
+  if (emailQueueId && logId) await db.from('email_queue').update({ message_log_id: logId }).eq('id', emailQueueId);
 }
