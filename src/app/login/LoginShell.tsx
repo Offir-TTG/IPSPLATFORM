@@ -1,8 +1,8 @@
 'use client';
 
 /**
- * The frame of the portal's home page (option C): the top bar with the logo,
- * name and language, and the picture beside the form (on top on a phone).
+ * The frame of the portal's home page (option C): the top bar with the logo
+ * and name, and the picture beside the form (on top on a phone).
  * The login page and the reset password page put their own form inside it,
  * so "Forgot password?" looks like the same page with a different form.
  *
@@ -12,7 +12,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Home } from 'lucide-react';
 import { useUserLanguage } from '@/context/AppContext';
-import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { DEFAULT_LOGIN_IMAGE, readLoginPage, type LoginPageContent } from '@/lib/portal/loginPage';
 
 /** The form's box: a white sheet over the picture on a phone, a column beside it on a computer. */
@@ -53,7 +52,12 @@ export function LoginShell({
    *  "To the website" link, which the form shows at its bottom on a phone. */
   children: (page: LoginPageContent | null, siteLink: ReactNode) => ReactNode;
 }) {
-  const { t, direction, language } = useUserLanguage();
+  const { t, direction, language, setLanguage } = useUserLanguage();
+  // The portal is in Hebrew only, and there's no language switch here any more:
+  // someone who picked English on this page before is brought back to Hebrew.
+  useEffect(() => {
+    if (language && language !== 'he') setLanguage('he');
+  }, [language, setLanguage]);
   const [org, setOrg] = useState<Org | null>(remembered);
   // Nothing is shown until the saved picture, logo and words are known (or
   // could not be loaded), so the built-in ones never flash first.
@@ -100,16 +104,13 @@ export function LoginShell({
       className={`flex min-h-screen flex-col bg-[#faf8fd] text-[#221a2e] transition-opacity duration-200 ${ready ? 'opacity-100' : 'opacity-0'}`}
       dir={direction}
     >
-      {/* Top bar (computer). On a phone the logo and language sit on the picture. */}
+      {/* Top bar (computer). On a phone the logo sits on the picture. */}
       <header className="hidden items-center justify-between border-b border-[#e9e3f1] bg-white px-12 py-4 lg:flex">
         <div className="flex items-center gap-3">
           {ready && <img src={logo} alt="" className="h-11 w-10 object-contain" />}
           {org?.name && <span className="text-lg font-bold">{org.name}</span>}
         </div>
-        <div className="flex items-center gap-6">
-          {siteLink}
-          <LanguageSwitcher context="user" />
-        </div>
+        <div className="flex items-center gap-6">{siteLink}</div>
       </header>
 
       <main className="flex flex-1 flex-col lg:flex-row lg:items-stretch lg:gap-14 lg:px-12 lg:py-10">
@@ -122,9 +123,6 @@ export function LoginShell({
             <span className="flex min-w-0 items-center gap-2 rounded-full bg-white py-1.5 pe-3 ps-1.5">
               {ready && <img src={logo} alt="" className="h-[30px] w-7 shrink-0 object-contain" />}
               {org?.name && <span className="truncate text-sm font-bold">{org.name}</span>}
-            </span>
-            <span className="inline-flex shrink-0 items-center rounded-full bg-white px-1">
-              <LanguageSwitcher context="user" />
             </span>
           </div>
           {captionText && (
