@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ChildView } from '@/lib/portal/familyTypes';
 import { FamilyTab } from './FamilyTab';
+import { PasswordToggle } from '@/components/ui/password-toggle';
 
 type CategoryPref = { in_app?: boolean; email?: boolean; push?: boolean };
 
@@ -490,7 +491,12 @@ function Security({ sessions }: { sessions: ProfileData['sessions'] }) {
             ).map(([k, l, ac]) => (
               <label key={k} className={label}>
                 {l}
-                <input type="password" autoComplete={ac} value={pw[k]} onChange={(e) => setPw((x) => ({ ...x, [k]: e.target.value }))} className={`${input} bg-white`} style={{ direction: 'ltr' }} />
+                {/* The field reads left to right; the eye sits on the left (the page is Hebrew), so the room is on the left. */}
+                <PasswordToggle>
+                  {(type) => (
+                    <input type={type} autoComplete={ac} value={pw[k]} onChange={(e) => setPw((x) => ({ ...x, [k]: e.target.value }))} className={`${input} bg-white pl-11`} style={{ direction: 'ltr' }} />
+                  )}
+                </PasswordToggle>
               </label>
             ))}
             <button type="button" onClick={changePassword} disabled={busy} className={`${mainBtn} self-start text-sm py-2.5`}>

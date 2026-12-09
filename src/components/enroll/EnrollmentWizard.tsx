@@ -13,6 +13,7 @@ import PhoneInput, { isValidPhoneNumber } from 'react-phone-number-input';
 import 'react-phone-number-input/style.css';
 import { toast } from 'sonner';
 import { attachAddressAutocomplete } from '@/lib/address/googleMaps';
+import { PasswordToggle } from '@/components/ui/password-toggle';
 
 // Extend Window interface for Google Maps
 declare global {
@@ -2271,31 +2272,39 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
                 <Label htmlFor="password" className={ui.label}>
                   {t('enrollment.wizard.password.label', 'Password')} *
                 </Label>
-                <Input
-                  id="password"
-                  type="password"
-                  autoComplete="new-password"
-                  value={wizardData.password}
-                  onChange={(e) => setWizardData(prev => ({ ...prev, password: e.target.value }))}
-                  required
-                  minLength={8}
-                  className={ui.input}
-                />
+                <PasswordToggle>
+                  {(type) => (
+                    <Input
+                      id="password"
+                      type={type}
+                      autoComplete="new-password"
+                      value={wizardData.password}
+                      onChange={(e) => setWizardData(prev => ({ ...prev, password: e.target.value }))}
+                      required
+                      minLength={8}
+                      className={`${ui.input} pe-11`}
+                    />
+                  )}
+                </PasswordToggle>
               </div>
 
               <div className={ui.field}>
                 <Label htmlFor="confirm_password" className={ui.label}>
                   {t('enrollment.wizard.password.confirm', 'Confirm Password')} *
                 </Label>
-                <Input
-                  id="confirm_password"
-                  type="password"
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  required
-                  className={`${ui.input} ${confirmPassword && wizardData.password !== confirmPassword ? ui.inputErr : ''}`}
-                />
+                <PasswordToggle>
+                  {(type) => (
+                    <Input
+                      id="confirm_password"
+                      type={type}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      required
+                      className={`${ui.input} pe-11 ${confirmPassword && wizardData.password !== confirmPassword ? ui.inputErr : ''}`}
+                    />
+                  )}
+                </PasswordToggle>
                 {confirmPassword && wizardData.password !== confirmPassword && (
                   <p className={`m-0 ${ui.err}`}>{t('enrollment.wizard.password.mismatch', 'Passwords do not match')}</p>
                 )}

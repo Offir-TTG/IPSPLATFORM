@@ -9,6 +9,7 @@ import { useUserLanguage, useTenant } from '@/context/AppContext';
 import { supabase } from '@/lib/supabase/client';
 import { LoadingState } from '@/components/user/LoadingState';
 import { LoginShell, LOGIN_BUTTON, LOGIN_INPUT, LOGIN_PANEL, LOGIN_TITLE } from './LoginShell';
+import { PasswordToggle } from '@/components/ui/password-toggle';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -332,16 +333,20 @@ export default function LoginPage() {
                   {t('auth.login.forgotPassword')}
                 </Link>
               </div>
-              <input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                className={LOGIN_INPUT}
-                placeholder="••••••••"
-              />
+              <PasswordToggle>
+                {(type) => (
+                  <input
+                    id="password"
+                    type={type}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    className={`${LOGIN_INPUT} pe-11`}
+                    placeholder="••••••••"
+                  />
+                )}
+              </PasswordToggle>
             </div>
 
             <button

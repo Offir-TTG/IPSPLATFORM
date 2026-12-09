@@ -11,6 +11,7 @@ import { useUserLanguage } from '@/context/AppContext';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { LoadingState } from '@/components/user/LoadingState';
 import { supabase } from '@/lib/supabase/client';
+import { PasswordToggle } from '@/components/ui/password-toggle';
 
 export default function ResetPasswordConfirmPage() {
   const { t, direction, loading: translationsLoading } = useUserLanguage();
@@ -221,15 +222,20 @@ export default function ResetPasswordConfirmPage() {
                 <label htmlFor="password" className="text-sm font-semibold text-foreground">
                   {t('auth.resetConfirm.newPassword', 'New Password')}
                 </label>
-                <input
-                  id="password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  className="w-full px-4 py-3 bg-background border border-input rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all duration-200 text-foreground placeholder:text-muted-foreground"
-                  placeholder="••••••••"
-                />
+                <PasswordToggle>
+                  {(type) => (
+                    <input
+                      id="password"
+                      type={type}
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required
+                      className="w-full px-4 py-3 pe-11 bg-background border border-input rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all duration-200 text-foreground placeholder:text-muted-foreground"
+                      placeholder="••••••••"
+                    />
+                  )}
+                </PasswordToggle>
                 <p className="text-xs text-muted-foreground">
                   {t('auth.signup.passwordHint', 'At least 8 characters')}
                 </p>
@@ -239,15 +245,20 @@ export default function ResetPasswordConfirmPage() {
                 <label htmlFor="confirmPassword" className="text-sm font-semibold text-foreground">
                   {t('auth.resetConfirm.confirmPassword', 'Confirm New Password')}
                 </label>
-                <input
-                  id="confirmPassword"
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  required
-                  className="w-full px-4 py-3 bg-background border border-input rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all duration-200 text-foreground placeholder:text-muted-foreground"
-                  placeholder="••••••••"
-                />
+                <PasswordToggle>
+                  {(type) => (
+                    <input
+                      id="confirmPassword"
+                      type={type}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      required
+                      className="w-full px-4 py-3 pe-11 bg-background border border-input rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all duration-200 text-foreground placeholder:text-muted-foreground"
+                      placeholder="••••••••"
+                    />
+                  )}
+                </PasswordToggle>
               </div>
 
               <Button
