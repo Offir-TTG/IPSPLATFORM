@@ -139,6 +139,7 @@ export async function recordSchedulePaid(
     })
     .eq('id', schedule.id);
   if (scheduleError) return { ok: false, error: scheduleError.message };
+  await datePaidLateFirstPayment(supabase, schedule.id);
 
   return { ok: true, paymentId };
 }
@@ -403,6 +404,33 @@ function addPeriodLocal(date: Date, frequency: string): Date {
   const lastDay = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate();
   next.setDate(Math.min(day, lastDay));
   return next;
+}
+
+/**
+ * The first payment is planned the moment the client reaches the payment step.
+ * If they leave and come back days later to pay, that payment really happened
+ * (and a membership really started) on the day they paid: its date moves
+ * there, so every list, report and renewal reads the real date. The original
+ * plan stays in original_due_date. Installment plans keep their fixed dates,
+ * and a payment made on time (or early) is left alone. Never throws.
+ */
+export async function datePaidLateFirstPayment(supabase: SupabaseClient, scheduleId: string): Promise<void> {
+  try {
+    const { data: s } = await supabase
+      .from('payment_schedules')
+      .select('payment_number, payment_type, scheduled_date, original_due_date, paid_date, status')
+      .eq('id', scheduleId)
+      .maybeSingle();
+    if (!s || s.status !== 'paid' || s.payment_number !== 1 || s.payment_type === 'installment' || !s.paid_date) return;
+    // An hour's grace: a normal checkout is paid within minutes of being planned.
+    if (new Date(s.paid_date).getTime() - new Date(s.scheduled_date).getTime() < 60 * 60 * 1000) return;
+    await supabase
+      .from('payment_schedules')
+      .update({ scheduled_date: s.paid_date, original_due_date: s.original_due_date ?? s.scheduled_date })
+      .eq('id', scheduleId);
+  } catch (error) {
+    console.error('[payments] could not date the first payment by its payment day', error);
+  }
 }
 
 /**

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import Stripe from 'stripe';
-import { refreshEnrollmentTotals, recordInvoicePaid, recordChargeFailed } from '@/lib/payments/dueSchedules';
+import { datePaidLateFirstPayment, refreshEnrollmentTotals, recordInvoicePaid, recordChargeFailed } from '@/lib/payments/dueSchedules';
 import { emitPersonBecameCustomer } from '@/lib/persons/outbox';
 import { listIntegrations } from '@/lib/integrations/store';
 
@@ -278,22 +278,25 @@ async function emitBecameCustomerForEnrollment(
   try {
     let userId: string | null = args.studentId;
     let productId: string | null = null;
+    let attribution: Record<string, string> | null = null;
 
     if (!userId && args.enrollmentId) {
       const { data: enr } = await supabase
         .from('enrollments')
-        .select('user_id, product_id')
+        .select('user_id, product_id, payment_metadata')
         .eq('id', args.enrollmentId)
         .maybeSingle();
       userId = enr?.user_id ?? null;
       productId = enr?.product_id ?? null;
+      attribution = enr?.payment_metadata?.attribution ?? null;
     } else if (args.enrollmentId) {
       const { data: enr } = await supabase
         .from('enrollments')
-        .select('product_id')
+        .select('product_id, payment_metadata')
         .eq('id', args.enrollmentId)
         .maybeSingle();
       productId = enr?.product_id ?? null;
+      attribution = enr?.payment_metadata?.attribution ?? null;
     }
 
     if (!userId) {
@@ -354,6 +357,7 @@ async function emitBecameCustomerForEnrollment(
       firstPurchaseAt: args.paidAt,
       productSummary,
       crmTagSlugs,
+      attribution,
     });
   } catch (e) {
     console.error('[stripe] became_customer emit failed:', e);
@@ -541,6 +545,7 @@ async function handlePaymentIntentSucceeded(supabase: any, event: Stripe.Event, 
       throw new Error(`Schedule ${schedule_id} not marked paid: ${updateScheduleError.message}`);
     } else {
       console.log(`[Webhook] ✓ Updated payment schedule ${schedule_id} with payment_id ${paymentRecordId}`);
+      await datePaidLateFirstPayment(supabase, schedule_id);
     }
   } else {
     console.warn('[Webhook] ⚠️ Skipping schedule update: schedule_id=' + schedule_id + ', paymentRecordId=' + paymentRecordId);

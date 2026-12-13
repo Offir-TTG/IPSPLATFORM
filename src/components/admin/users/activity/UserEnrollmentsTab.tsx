@@ -24,6 +24,8 @@ interface Enrollment {
   paid_amount: number | null;
   enrollment_type: string | null;
   created_at: string;
+  /** When the client completed it; a sign-up left unfinished for days was created earlier. */
+  enrolled_at?: string | null;
   product: { id: string; title: string; type: string } | null;
 }
 
@@ -163,7 +165,7 @@ export function UserEnrollmentsTab({ userId }: { userId: string }) {
                           )}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-                          {new Date(e.created_at).toLocaleDateString(dateLocale)}
+                          {new Date(e.enrolled_at || e.created_at).toLocaleDateString(dateLocale)}
                         </TableCell>
                         <TableCell>{renderStatus(e)}</TableCell>
                         <TableCell className={isRtl ? 'text-left' : 'text-right'}>

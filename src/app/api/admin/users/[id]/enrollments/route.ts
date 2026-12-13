@@ -48,6 +48,7 @@ export async function GET(
         paid_amount,
         enrollment_type,
         created_at,
+        enrolled_at,
         product:products ( id, title, type )
       `,
         { count: 'exact' },
