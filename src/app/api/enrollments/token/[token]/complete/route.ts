@@ -701,93 +701,6 @@ export async function POST(
       console.error('[Enrollment Complete] Child not linked:', enrollment.id, childLink.error);
     }
 
-    // The product's confirmation email, right away (once per enrollment).
-    await sendEnrollmentConfirmation(supabase, { enrollmentId: enrollment.id, origin: request.nextUrl.origin });
-
-    // Trigger enrollment.completed event
-    try {
-      const { processTriggerEvent } = await import('@/lib/email/triggerEngine');
-      await processTriggerEvent({
-        eventType: 'enrollment.completed',
-        tenantId: enrollment.tenant_id,
-        eventData: {
-          enrollmentId: enrollment.id,
-          userId: userId,
-          productId: enrollment.product_id,
-          productName: product?.title || '',
-          productType: product?.type || '',
-          totalAmount: enrollment.total_amount,
-          paidAmount: enrollment.paid_amount,
-          currency: enrollment.currency,
-          paymentStatus: enrollment.payment_status,
-          email: profileData?.email || profile?.email,
-          userName: profileData?.first_name || profile?.first_name,
-          languageCode: profileData?.language || 'en',
-        },
-        userId: userId,
-        metadata: {
-          isExistingUser,
-          completedAt: new Date().toISOString(),
-        },
-      });
-    } catch (triggerError) {
-      console.error('Error processing enrollment.completed trigger:', triggerError);
-      // Don't fail enrollment if trigger fails
-    }
-
-    // Log successful enrollment completion
-    await supabase.from('audit_events').insert({
-      tenant_id: enrollment.tenant_id,
-      user_id: userId,
-      action: 'enrollment_completed',
-      resource_type: 'enrollment',
-      resource_id: enrollment.id,
-      details: {
-        product_id: product.id,
-        product_name: product.title,
-        via_wizard: true,
-        unauthenticated_flow: !isExistingUser,
-        existing_user_flow: isExistingUser
-      },
-      created_at: new Date().toISOString()
-    });
-
-    // Determine dashboard access based on user's total enrollments
-    // Dashboard access if user has at least ONE non-parent enrollment
-    let shouldRedirectToDashboard = true; // Default to dashboard
-    let showConfirmation = false;
-
-    try {
-      console.log('[Enrollment Complete] Checking dashboard access for user:', userId);
-
-      // Get ALL active enrollments for this user
-      const { data: userEnrollments } = await supabase
-        .from('enrollments')
-        .select('id, is_parent')
-        .eq('user_id', userId)
-        .eq('status', 'active');
-
-      console.log('[Enrollment Complete] Found enrollments:', userEnrollments?.length || 0);
-
-      // Check if user has at least one non-parent enrollment
-      const hasStudentEnrollment = userEnrollments?.some(e => {
-        const isParent = e.is_parent === true;
-        console.log('[Enrollment Complete] Enrollment', e.id, '- is_parent:', isParent);
-        return !isParent; // Has dashboard access if enrollment is NOT a parent enrollment
-      }) || false;
-
-      console.log('[Enrollment Complete] Has non-parent enrollment (dashboard access):', hasStudentEnrollment);
-
-      shouldRedirectToDashboard = hasStudentEnrollment;
-      showConfirmation = !hasStudentEnrollment;
-
-    } catch (error) {
-      console.error('[Enrollment Complete] Error checking dashboard access:', error);
-      // On error, default to dashboard redirect (safe default)
-      shouldRedirectToDashboard = true;
-      showConfirmation = false;
-    }
-
     // The CRM tags this enrollment brought, saved on it (when it has none
     // yet), so the admin can find every enrollment with tag X later. An
     // error (the column's SQL not run yet) changes nothing else.
@@ -801,6 +714,8 @@ export async function POST(
     }
 
     // ─── Cross-platform person identity ───────────────────────────────
+    // Before any email: the website records an email only on an existing
+    // contact, so the contact must exist when the welcome email goes out.
     // For new users: resolve a person_id via IParentingSchool (signed
     // token OR get-or-create by email) and stamp users.person_id.
     // Emit person.enrolled and person.became_customer (this route always
@@ -898,6 +813,93 @@ export async function POST(
       // Cross-platform identity is best-effort — never block the
       // enrollment-complete response on a downstream notification glitch.
       console.error('[Enrollment Complete] person-identity attach failed:', identityError);
+    }
+
+    // The product's confirmation email, right away (once per enrollment).
+    await sendEnrollmentConfirmation(supabase, { enrollmentId: enrollment.id, origin: request.nextUrl.origin });
+
+    // Trigger enrollment.completed event
+    try {
+      const { processTriggerEvent } = await import('@/lib/email/triggerEngine');
+      await processTriggerEvent({
+        eventType: 'enrollment.completed',
+        tenantId: enrollment.tenant_id,
+        eventData: {
+          enrollmentId: enrollment.id,
+          userId: userId,
+          productId: enrollment.product_id,
+          productName: product?.title || '',
+          productType: product?.type || '',
+          totalAmount: enrollment.total_amount,
+          paidAmount: enrollment.paid_amount,
+          currency: enrollment.currency,
+          paymentStatus: enrollment.payment_status,
+          email: profileData?.email || profile?.email,
+          userName: profileData?.first_name || profile?.first_name,
+          languageCode: profileData?.language || 'en',
+        },
+        userId: userId,
+        metadata: {
+          isExistingUser,
+          completedAt: new Date().toISOString(),
+        },
+      });
+    } catch (triggerError) {
+      console.error('Error processing enrollment.completed trigger:', triggerError);
+      // Don't fail enrollment if trigger fails
+    }
+
+    // Log successful enrollment completion
+    await supabase.from('audit_events').insert({
+      tenant_id: enrollment.tenant_id,
+      user_id: userId,
+      action: 'enrollment_completed',
+      resource_type: 'enrollment',
+      resource_id: enrollment.id,
+      details: {
+        product_id: product.id,
+        product_name: product.title,
+        via_wizard: true,
+        unauthenticated_flow: !isExistingUser,
+        existing_user_flow: isExistingUser
+      },
+      created_at: new Date().toISOString()
+    });
+
+    // Determine dashboard access based on user's total enrollments
+    // Dashboard access if user has at least ONE non-parent enrollment
+    let shouldRedirectToDashboard = true; // Default to dashboard
+    let showConfirmation = false;
+
+    try {
+      console.log('[Enrollment Complete] Checking dashboard access for user:', userId);
+
+      // Get ALL active enrollments for this user
+      const { data: userEnrollments } = await supabase
+        .from('enrollments')
+        .select('id, is_parent')
+        .eq('user_id', userId)
+        .eq('status', 'active');
+
+      console.log('[Enrollment Complete] Found enrollments:', userEnrollments?.length || 0);
+
+      // Check if user has at least one non-parent enrollment
+      const hasStudentEnrollment = userEnrollments?.some(e => {
+        const isParent = e.is_parent === true;
+        console.log('[Enrollment Complete] Enrollment', e.id, '- is_parent:', isParent);
+        return !isParent; // Has dashboard access if enrollment is NOT a parent enrollment
+      }) || false;
+
+      console.log('[Enrollment Complete] Has non-parent enrollment (dashboard access):', hasStudentEnrollment);
+
+      shouldRedirectToDashboard = hasStudentEnrollment;
+      showConfirmation = !hasStudentEnrollment;
+
+    } catch (error) {
+      console.error('[Enrollment Complete] Error checking dashboard access:', error);
+      // On error, default to dashboard redirect (safe default)
+      shouldRedirectToDashboard = true;
+      showConfirmation = false;
     }
 
     // A club membership lands on the club's own page in the portal.
