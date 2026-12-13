@@ -79,6 +79,8 @@ export type AttachIdentityInput = {
      *  outbox event payload; IParentingSchool resolves slugs →
      *  tag_ids and applies them to crm_contact_tags. */
     crmTagSlugs?: string[];
+    /** Where the buyer came from (enrollment payment_metadata.attribution). */
+    attribution?: Record<string, string> | null;
   } | null;
 };
 
@@ -205,6 +207,7 @@ export async function attachPersonIdentity(
       firstPurchaseAt: emitBecameCustomer.firstPurchaseAt,
       productSummary: emitBecameCustomer.productSummary ?? null,
       crmTagSlugs: emitBecameCustomer.crmTagSlugs ?? [],
+      attribution: emitBecameCustomer.attribution ?? null,
     });
   }
 

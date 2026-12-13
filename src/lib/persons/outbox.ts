@@ -61,6 +61,10 @@ export async function emitPersonBecameCustomer(
      *  inbound handler resolves each to a crm_tags.id and inserts
      *  into crm_contact_tags. */
     crmTagSlugs?: string[];
+    /** Where the buyer came from (utm_*, landing_page, referrer_url),
+     *  saved on the enrollment. The website fills the contact's
+     *  "Came from" with it when that is still empty. */
+    attribution?: Record<string, string> | null;
   },
 ): Promise<void> {
   try {
@@ -73,6 +77,7 @@ export async function emitPersonBecameCustomer(
         first_purchase_at: args.firstPurchaseAt,
         product_summary: args.productSummary ?? null,
         crm_tag_slugs: args.crmTagSlugs ?? [],
+        attribution: args.attribution ?? null,
       },
     });
     if (error) {

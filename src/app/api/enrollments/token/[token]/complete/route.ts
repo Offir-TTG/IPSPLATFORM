@@ -115,6 +115,7 @@ export async function POST(
         stripe_customer_id,
         is_parent,
         payment_plan_id,
+        payment_metadata,
         product:products!enrollments_product_id_fkey (
           id,
           title,
@@ -844,6 +845,7 @@ export async function POST(
               crmTagSlugs: Array.isArray(product?.crm_tag_slugs)
                 ? product.crm_tag_slugs
                 : [],
+              attribution: ((enrollment as { payment_metadata?: Record<string, unknown> | null }).payment_metadata?.attribution as Record<string, string> | undefined) ?? null,
             },
           });
         }
@@ -887,6 +889,7 @@ export async function POST(
               crmTagSlugs: Array.isArray(product?.crm_tag_slugs)
                 ? product.crm_tag_slugs
                 : [],
+              attribution: ((enrollment as { payment_metadata?: Record<string, unknown> | null }).payment_metadata?.attribution as Record<string, string> | undefined) ?? null,
             },
           });
         }
