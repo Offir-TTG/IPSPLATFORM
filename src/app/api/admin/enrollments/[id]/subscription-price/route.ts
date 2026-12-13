@@ -4,6 +4,7 @@ import { planSubscriptionAmount } from '@/lib/payments/paymentEngine';
 import { loadPriceChanges, readMemberPrice, upcomingForMember } from '@/lib/payments/subscriptionPrice';
 import { addPeriod } from '@/lib/payments/invoiceService';
 import { hasEnded, readSubscriptionDates, shiftPastPause } from '@/lib/payments/subscriptionState';
+import { periodStart } from '@/lib/payments/dueSchedules';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +29,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
 
   const { data: rows } = await db
     .from('payment_schedules')
-    .select('payment_number, amount, currency, scheduled_date, status, payment_plan_id')
+    .select('payment_number, amount, currency, scheduled_date, paid_date, status, payment_plan_id')
     .eq('enrollment_id', enrollment.id)
     .eq('payment_type', 'subscription')
     .order('payment_number', { ascending: false });
@@ -59,7 +60,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
   const dates = readSubscriptionDates(enrollment);
   let nextCharge: Date | null = null;
   if (!ended && !hasEnded(dates)) {
-    nextCharge = latest.status !== 'paid' ? new Date(latest.scheduled_date) : addPeriod(new Date(latest.scheduled_date), interval);
+    nextCharge = latest.status !== 'paid' ? new Date(latest.scheduled_date) : addPeriod(new Date(periodStart(latest)), interval);
     nextCharge = shiftPastPause(nextCharge, dates);
   }
   const nextAmount =

@@ -21,6 +21,7 @@ import { renderEmailLayout } from '@/lib/email/layout';
 import { planSubscriptionAmount } from './paymentEngine';
 import { changeMatches, type PriceChange } from './subscriptionPrice';
 import { sendPriceChangeMessage } from '@/lib/messaging/events';
+import { periodStart } from './dueSchedules';
 
 const COLLECTING = ['active', 'suspended'];
 
@@ -93,7 +94,7 @@ async function membersFor(db: any, change: PriceChange): Promise<Member[]> {
   const ids = reached.map((e: any) => e.id);
   const { data: rows } = await db
     .from('payment_schedules')
-    .select('enrollment_id, payment_number, scheduled_date, status')
+    .select('enrollment_id, payment_number, scheduled_date, paid_date, status')
     .in('enrollment_id', ids)
     .eq('payment_type', 'subscription');
   const latest = new Map<string, any>();
@@ -115,7 +116,7 @@ async function membersFor(db: any, change: PriceChange): Promise<Member[]> {
     const plan: any = e.payment_plan_id ? planById.get(e.payment_plan_id) : null;
     const frequency = plan?.subscription_frequency || (product?.payment_plan as any)?.subscription_interval || 'monthly';
     // From the latest period, step forward to the first charge on or after the date.
-    let charge = latest.get(e.id) ? new Date(latest.get(e.id).scheduled_date) : effective;
+    let charge = latest.get(e.id) ? new Date(periodStart(latest.get(e.id))) : effective;
     for (let i = 0; i < 400 && charge < effective; i++) charge = addPeriod(charge, frequency);
     out.push({
       enrollmentId: e.id,

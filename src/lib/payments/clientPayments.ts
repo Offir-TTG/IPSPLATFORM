@@ -5,7 +5,7 @@
  */
 import { createAdminClient } from '@/lib/supabase/server';
 import { getStripeClient } from './getStripeClient';
-import { nextChargeable, recordInvoicePaid, refreshEnrollmentTotals, type ScheduleRow } from './dueSchedules';
+import { nextChargeable, periodStart, recordInvoicePaid, refreshEnrollmentTotals, type ScheduleRow } from './dueSchedules';
 import { addPeriod, createScheduledInvoice } from './invoiceService';
 import { planSubscriptionAmount } from './paymentEngine';
 import { loadPriceChanges, readMemberPrice, upcomingForMember } from './subscriptionPrice';
@@ -149,7 +149,7 @@ export async function getSubscriptionSummary(userId: string, enrollmentId: strin
   const supabase = createAdminClient();
   const { data: rows } = await supabase
     .from('payment_schedules')
-    .select('payment_number, amount, currency, scheduled_date, status, payment_plan_id')
+    .select('payment_number, amount, currency, scheduled_date, paid_date, status, payment_plan_id')
     .eq('enrollment_id', enrollment.id)
     .eq('payment_type', 'subscription')
     .order('payment_number', { ascending: false });
@@ -171,7 +171,7 @@ export async function getSubscriptionSummary(userId: string, enrollmentId: strin
   const live = (rows ?? []).filter((r) => r.status !== 'cancelled' && r.status !== 'refunded');
   const owed = live.some((r) => ['pending', 'failed', 'overdue', 'adjusted', 'processing'].includes(r.status));
   const lastPaid = live.find((r) => r.status === 'paid');
-  const paidThrough = lastPaid ? addPeriod(new Date(lastPaid.scheduled_date), interval) : null;
+  const paidThrough = lastPaid ? addPeriod(new Date(periodStart(lastPaid)), interval) : null;
   const dates = readSubscriptionDates(enrollment);
   const now = new Date();
   const cancelled = enrollment.status === 'cancelled' || hasEnded(dates, now);

@@ -359,7 +359,7 @@ export function EnrollmentDrawer({
                         aria-hidden
                       />
                       <span className="min-w-0 truncate">
-                        {paymentLabel(s)} · {f.date(s.scheduled_date)}
+                        {paymentLabel(s)} · {f.date(s.status === 'paid' && s.paid_date ? s.paid_date : s.scheduled_date)}
                       </span>
                       <b className="tabular-nums">{f.money(s.amount, e.currency)}</b>
                       {unpaid(s) && e.status !== 'cancelled' ? (
