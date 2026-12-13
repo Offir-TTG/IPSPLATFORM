@@ -283,7 +283,7 @@ export async function refreshEnrollmentTotals(
 ): Promise<{ ok: boolean; error?: string }> {
   const { data: schedules, error } = await supabase
     .from('payment_schedules')
-    .select('amount, status, scheduled_date, payment_type, payment_plan_id')
+    .select('amount, status, scheduled_date, paid_date, payment_number, payment_type, payment_plan_id')
     .eq('enrollment_id', enrollmentId);
   if (error) return { ok: false, error: error.message };
   // '*' so the membership dates are read once their columns exist.
@@ -406,6 +406,18 @@ function addPeriodLocal(date: Date, frequency: string): Date {
 }
 
 /**
+ * When a paid membership period really started, for counting the next one.
+ * Normally its planned date. But the first period is planned the moment the
+ * client reaches the payment step: someone who left and came back a week
+ * later to pay started their membership on the day they paid, so the next
+ * month is counted from then, not from the abandoned checkout.
+ */
+export function periodStart(s: { scheduled_date: string; paid_date?: string | null; payment_number?: number | null }): string {
+  if (s.payment_number === 1 && s.paid_date && s.paid_date > s.scheduled_date) return s.paid_date;
+  return s.scheduled_date;
+}
+
+/**
  * enrollments.next_payment_date, kept in step with the schedules: the earliest
  * payment still owed; for a running membership with everything paid, the
  * next renewal (the last paid period + its frequency, as the renewal job
@@ -413,7 +425,7 @@ function addPeriodLocal(date: Date, frequency: string): Date {
  */
 async function nextPaymentDateOf(
   supabase: SupabaseClient,
-  rows: Array<{ status: string; scheduled_date: string; payment_type?: string | null; payment_plan_id?: string | null }>,
+  rows: Array<{ status: string; scheduled_date: string; paid_date?: string | null; payment_number?: number | null; payment_type?: string | null; payment_plan_id?: string | null }>,
   enrollment: Record<string, any> | null,
 ): Promise<string | null> {
   if (!enrollment || enrollment.status === 'cancelled' || enrollment.status === 'completed') return null;
@@ -434,5 +446,5 @@ async function nextPaymentDateOf(
     const { data: plan } = await supabase.from('payment_plans').select('subscription_frequency').eq('id', planId).maybeSingle();
     frequency = plan?.subscription_frequency || frequency;
   }
-  return shiftPastPause(addPeriodLocal(new Date(last.scheduled_date), frequency), dates).toISOString();
+  return shiftPastPause(addPeriodLocal(new Date(periodStart(last)), frequency), dates).toISOString();
 }

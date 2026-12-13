@@ -14,7 +14,7 @@
 import type Stripe from 'stripe';
 import { createAdminClient } from '@/lib/supabase/server';
 import { getStripeClient } from './getStripeClient';
-import { isDue, recordChargeFailed, recordInvoicePaid, recordSchedulePaid, refreshEnrollmentTotals, type ScheduleRow } from './dueSchedules';
+import { isDue, periodStart, recordChargeFailed, recordInvoicePaid, recordSchedulePaid, refreshEnrollmentTotals, type ScheduleRow } from './dueSchedules';
 import { PAYMENT_CONFIG } from './config';
 import { fetchAllPages, loadEnrollmentsById, runInBatches } from './batch';
 import { readSubscriptionDates, shiftPastPause } from './subscriptionState';
@@ -442,7 +442,7 @@ export async function createDueSubscriptionRenewals(deadline?: number): Promise<
   const { data: allRows, error } = await fetchAllPages<any>((from, to) =>
     supabase
       .from('payment_schedules')
-      .select('id, tenant_id, enrollment_id, payment_plan_id, payment_number, amount, currency, scheduled_date, status')
+      .select('id, tenant_id, enrollment_id, payment_plan_id, payment_number, amount, currency, scheduled_date, paid_date, status')
       .eq('payment_type', 'subscription')
       .order('id', { ascending: true })
       .range(from, to),
@@ -529,7 +529,7 @@ export async function createDueSubscriptionRenewals(deadline?: number): Promise<
     const frequency = await frequencyFor(last);
 
     // A renewal that falls in a pause starts when the pause ends.
-    const nextDate = shiftPastPause(addPeriod(new Date(last.scheduled_date), frequency), dates);
+    const nextDate = shiftPastPause(addPeriod(new Date(periodStart(last)), frequency), dates);
     if (!isDue({ scheduled_date: nextDate.toISOString() })) continue;
 
     // The plan the client is on now (they may have switched monthly/yearly):
