@@ -102,8 +102,18 @@ export async function GET(
       is_overdue: p.status === 'pending' && new Date(p.scheduled_date).getTime() < now,
     }));
 
+    // Stripe's fee per payment, read on its own so the list still loads
+    // before the stripe_fee column exists.
+    const feeById = new Map<string, number | null>();
+    const histIds = (historyRaw ?? []).map((p: any) => p.id);
+    if (histIds.length) {
+      const { data: feeRows, error: feeError } = await adminClient.from('payments').select('id, stripe_fee').in('id', histIds);
+      if (!feeError) for (const r of feeRows ?? []) feeById.set(r.id, r.stripe_fee == null ? null : Number(r.stripe_fee));
+    }
+
     const historyRows = (historyRaw ?? []).map(({ metadata, ...p }: any) => ({
       ...p,
+      stripe_fee: feeById.get(p.id) ?? null,
       product_title: p.enrollment_id ? productTitleByEnrollment.get(p.enrollment_id) ?? '' : unlinkedTitle(metadata, ''),
     }));
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { TabPagination } from '@/components/admin/users/activity/TabPagination';
 import { ArrowRight, CreditCard, X } from 'lucide-react';
 import { PageTitle, joinedBar, joinedSegment } from '@/components/admin/notifications/kit';
 
@@ -438,6 +439,8 @@ function Card({ c }: { c: any }) {
 function Body({ c }: { c: any }) {
   return (
     <>
+      {c.isPager && <TabPagination page={c.page} total={c.total} pageSize={c.pageSize} onChange={c.onPage} />}
+
       {c.isPills && (
         <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
           <div role="group" className={joinedBar}>

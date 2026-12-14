@@ -40,12 +40,23 @@ interface PaymentHistoryRow {
   paid_at: string | null;
   created_at: string;
   refunded_amount: number | null;
+  /** Stripe's fee; null when not known yet. */
+  stripe_fee?: number | null;
 }
 
 // Currency formatting stays in `en-US` regardless of UI direction.
 // Hebrew locale formatting of USD splits the "$" from the number
 // with RTL marks ("50 ‏$0") which is unreadable; "$50" is clear in
 // any direction.
+/** With cents, for Stripe fees ($1.14). */
+function money2(n: number, ccy: string = 'USD') {
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency: (ccy || 'USD').toUpperCase(), minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+  } catch {
+    return n.toFixed(2);
+  }
+}
+
 function money(n: number | null | undefined, ccy: string = 'USD') {
   if (n === null || n === undefined) return '—';
   return new Intl.NumberFormat('en-US', {
@@ -313,6 +324,9 @@ function PaymentLists({ userId }: { userId: string }) {
                             {t('admin.users.activity.payments.col.refunded', 'Refunded')}
                           </TableHead>
                           <TableHead className={isRtl ? 'text-left' : 'text-right'}>
+                            {t('admin.users.activity.payments.col.stripeFee', 'Stripe fee')}
+                          </TableHead>
+                          <TableHead className={isRtl ? 'text-left' : 'text-right'}>
                             {t('admin.users.activity.payments.col.net', 'Net')}
                           </TableHead>
                         </TableRow>
@@ -350,6 +364,9 @@ function PaymentLists({ userId }: { userId: string }) {
                             <TableCell className={`tabular-nums whitespace-nowrap ${hasRefund ? 'text-destructive' : 'text-muted-foreground'} ${isRtl ? 'text-left' : 'text-right'}`} dir="ltr">
                               {hasRefund ? `-${money(refunded, p.currency)}` : '—'}
                             </TableCell>
+                            <TableCell className={`tabular-nums whitespace-nowrap text-muted-foreground ${isRtl ? 'text-left' : 'text-right'}`} dir="ltr">
+                              {p.stripe_fee != null && p.stripe_fee > 0 ? `-${money2(p.stripe_fee, p.currency)}` : '—'}
+                            </TableCell>
                             <TableCell className={`tabular-nums whitespace-nowrap font-medium ${isRtl ? 'text-left' : 'text-right'}`} dir="ltr">
                               {money(net, p.currency)}
                             </TableCell>
@@ -383,6 +400,16 @@ function PaymentLists({ userId }: { userId: string }) {
                           </span>
                           <span className="tabular-nums text-destructive whitespace-nowrap" dir="ltr">
                             -{money(refunded, p.currency)}
+                          </span>
+                        </div>
+                      )}
+                      {p.stripe_fee != null && p.stripe_fee > 0 && (
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-muted-foreground">
+                            {t('admin.users.activity.payments.col.stripeFee', 'Stripe fee')}
+                          </span>
+                          <span className="tabular-nums text-muted-foreground whitespace-nowrap" dir="ltr">
+                            -{money2(p.stripe_fee, p.currency)}
                           </span>
                         </div>
                       )}

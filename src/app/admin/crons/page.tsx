@@ -106,6 +106,7 @@ const KNOWN_CRONS = [
   'send-daily-summary',
   'run-reminders',
   'cleanup-guest-enrollments',
+  'fill-stripe-fees',
 ];
 
 export default function AdminCronMonitorPage() {

@@ -42,12 +42,15 @@ function typeOf(p: any): string {
   return 'workshop';
 }
 
-/** "14 Main St, Yonkers, NY 10701, USA" → ["Yonkers", "USA"] */
+/** "14 Main St, Yonkers, NY 10701, USA" → ["Yonkers", "USA"];
+ *  "יצחק שמיר, טירת כרמל, ישראל" (street, city, country) → ["טירת כרמל", "ישראל"] */
 function placeOf(location: string | null | undefined): [string, string] {
   const parts = String(location ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   if (!parts.length) return ['לא ידוע', 'לא ידוע'];
   const country = parts[parts.length - 1].replace(/\d+/g, '').trim() || 'לא ידוע';
-  const city = parts.length >= 3 ? parts[parts.length - 3] : parts[0];
+  // US style has a state part ("NY 10701") before the country; otherwise the city is right before it.
+  const stateLike = (s: string) => /^[A-Z]{2}(\s*\d{3,})?$/.test(s);
+  const city = parts.length >= 4 || (parts.length === 3 && stateLike(parts[1])) ? parts[parts.length - 3] : parts.length >= 2 ? parts[parts.length - 2] : parts[0];
   return [city || 'לא ידוע', country];
 }
 
@@ -55,8 +58,8 @@ export async function buildInsightsDataset(db: SupabaseClient, tenantId: string)
   const today = Math.floor((Date.now() - EPOCH) / DAY);
   const [currency, products, enrollments, payments, schedules, sessions, disputes] = await Promise.all([
     getBusinessCurrency(tenantId),
-    all<any>((a, b) => db.from('products').select('id, title, type, price, payment_model').eq('tenant_id', tenantId).order('id').range(a, b)),
-    all<any>((a, b) => db.from('enrollments').select('id, user_id, product_id, status, created_at, enrolled_at, cancelled_at, completed_at, coach_id, total_amount, payment_plan_id, payment_plan:payment_plans!enrollments_payment_plan_id_fkey(plan_type)').eq('tenant_id', tenantId).order('id').range(a, b)),
+    all<any>((a, b) => db.from('products').select('id, title, type, price, payment_model, payment_plan').eq('tenant_id', tenantId).order('id').range(a, b)),
+    all<any>((a, b) => db.from('enrollments').select('id, user_id, product_id, status, created_at, enrolled_at, cancelled_at, completed_at, coach_id, total_amount, wizard_profile_data, next_payment_date, subscription_price, subscription_ends_at, subscription_paused_from, subscription_paused_until, payment_plan_id, payment_plan:payment_plans!enrollments_payment_plan_id_fkey(plan_type)').eq('tenant_id', tenantId).order('id').range(a, b)),
     all<any>((a, b) => db.from('payments').select('id, enrollment_id, user_id, amount, refunded_amount, status, paid_at, created_at, payment_method, payment_schedule_id, stripe_payment_intent_id, metadata').eq('tenant_id', tenantId).order('id').range(a, b)),
     all<any>((a, b) => db.from('payment_schedules').select('id, enrollment_id, amount, scheduled_date, paid_date, status, retry_count, last_error, updated_at').eq('tenant_id', tenantId).order('id').range(a, b)),
     all<any>((a, b) => db.from('coaching_sessions').select('*').eq('tenant_id', tenantId).order('id').range(a, b)).catch(() => []),
@@ -77,6 +80,12 @@ export async function buildInsightsDataset(db: SupabaseClient, tenantId: string)
     ? await all<any>((a, b) => db.from('users').select('id, email, first_name, last_name, location, created_at').in('id', [...userIds, ...coachIds]).range(a, b))
     : [];
   const person = new Map(people.map((u) => [u.id, u]));
+  // The city and country typed at sign-up, for people with no saved location.
+  const typedPlace = new Map<string, [string, string]>();
+  for (const e of enrollments) {
+    const w = e.wizard_profile_data; const city = String(w?.city ?? '').trim();
+    if (e.user_id && city && !typedPlace.has(e.user_id)) typedPlace.set(e.user_id, [city, String(w?.country ?? '').trim() || 'לא ידוע']);
+  }
   const nameOf = (u: any) => `${u?.first_name ?? ''} ${u?.last_name ?? ''}`.trim() || u?.email || 'לקוח';
 
   const cities: [string, string][] = []; const cityIdx = new Map<string, number>();
@@ -84,7 +93,8 @@ export async function buildInsightsDataset(db: SupabaseClient, tenantId: string)
   const clientOf = (uid: string) => {
     if (cIdx.has(uid)) return cIdx.get(uid)!;
     const u = person.get(uid);
-    const place = placeOf(u?.location); const key = place.join('|');
+    // What they typed at sign-up first (it names the city), else the saved address.
+    const place = typedPlace.get(uid) ?? placeOf(u?.location); const key = place.join('|');
     if (!cityIdx.has(key)) { cityIdx.set(key, cities.length); cities.push(place); }
     cIdx.set(uid, C.length); clientIds.push(uid); clientEmails.push(u?.email ?? '');
     // [name, city, source, campaign, firstDay (set below), card expiry (unknown here)]
@@ -124,12 +134,20 @@ export async function buildInsightsDataset(db: SupabaseClient, tenantId: string)
     return E.length - 1;
   };
 
+  // Stripe's fee per payment (read on its own: before the stripe_fee column
+  // exists this just comes back empty). null = not known yet.
+  const feeById = new Map<string, number>();
+  try {
+    const fees = await all<any>((a, b) => db.from('payments').select('id, stripe_fee').eq('tenant_id', tenantId).not('stripe_fee', 'is', null).order('id').range(a, b));
+    for (const r of fees) feeById.set(r.id, Number(r.stripe_fee) || 0);
+  } catch { /* no fee column yet */ }
+
   // Payments received (refunds on them).
   const PAY: any[] = []; const paymentIds: string[] = []; const refundIds: string[] = []; const intents: string[] = [];
   for (const p of payments) {
     if (!['paid', 'succeeded', 'completed', 'refunded', 'partially_refunded'].includes(p.status)) continue;
     const ei = enrollmentFor(p); if (ei < 0) continue;
-    PAY.push([dayOf(p.paid_at || p.metadata?.payment_date || p.created_at), ei, Number(p.amount) || 0, Number(p.refunded_amount) || 0, p.payment_method && p.payment_method !== 'card' ? 1 : 0]);
+    PAY.push([dayOf(p.paid_at || p.metadata?.payment_date || p.created_at), ei, Number(p.amount) || 0, Number(p.refunded_amount) || 0, p.payment_method && p.payment_method !== 'card' ? 1 : 0, feeById.has(p.id) ? feeById.get(p.id)! : null]);
     paymentIds.push(p.id);
     // What the refund dialog takes: the schedule row, or the payment itself when it has none.
     refundIds.push(p.payment_schedule_id || unlinkedRowId(p.id));
@@ -147,6 +165,37 @@ export async function buildInsightsDataset(db: SupabaseClient, tenantId: string)
     if (['pending', 'adjusted', 'processing', 'overdue', 'paused'].includes(s.status)) {
       // 0 coming, 1 late, 2 paused, 3 being processed
       SCH.push([due, ei, Number(s.amount) || 0, s.status === 'paused' ? 2 : s.status === 'processing' ? 3 : due < today ? 1 : 0]); scheduleIds.push(s.id);
+    }
+  }
+
+  // Subscription renewals still to come. Stripe isn't asked ahead: each
+  // renewal becomes a payment row only when it's charged, so the forecast
+  // projects them from the next charge date, every interval, until the end
+  // date, skipping a pause. [day, purchase, amount]
+  const REN: any[] = [];
+  const horizon = today + 7 * 13;
+  const productById = new Map(products.map((p) => [p.id, p]));
+  for (const e of live) {
+    const ei = eIdx.get(e.id); if (ei === undefined) continue;
+    const product = productById.get(e.product_id);
+    if (e.status !== 'active' || product?.payment_model !== 'subscription' || !e.next_payment_date) continue;
+    const amount = Number(e.subscription_price ?? e.total_amount ?? product?.price) || 0;
+    if (!amount) continue;
+    const every = String(one<any>(product?.payment_plan)?.subscription_interval ?? 'monthly');
+    const months = every === 'yearly' || every === 'annual' ? 12 : every === 'quarterly' ? 3 : every === 'weekly' ? 0 : 1;
+    const ends = e.subscription_ends_at ? dayOf(e.subscription_ends_at) : Infinity;
+    const pauseFrom = e.subscription_paused_from ? dayOf(e.subscription_paused_from) : Infinity;
+    const pauseUntil = e.subscription_paused_until ? dayOf(e.subscription_paused_until) : -Infinity;
+    // A charge already planned as a payment row is counted there, not twice.
+    const planned = new Set((schedByEnr.get(e.id) ?? []).filter((s) => s.status !== 'paid').map((s) => dayOf(s.scheduled_date)));
+    const first = new Date(e.next_payment_date);
+    for (let k = 0; k < 60; k++) {
+      const at = new Date(first);
+      if (months) at.setUTCMonth(first.getUTCMonth() + k * months); else at.setUTCDate(first.getUTCDate() + k * 7);
+      const day = dayOf(at.toISOString());
+      if (day > horizon || day > ends) break;
+      if (day < today || (day >= pauseFrom && day <= pauseUntil) || planned.has(day)) continue;
+      REN.push([day, ei, amount]);
     }
   }
 
@@ -174,7 +223,7 @@ export async function buildInsightsDataset(db: SupabaseClient, tenantId: string)
   return {
     epoch: '2018-01-01', today, sample: false, currency,
     products: P, coaches, sources: ['לא ידוע'], campaigns: ['—'], cities,
-    clients: C, enrollments: E, payments: PAY, failures: FAIL, schedules: SCH, sessions: SES, attendance: [], funnel: [], disputes: DIS,
+    clients: C, enrollments: E, payments: PAY, failures: FAIL, schedules: SCH, renewals: REN, sessions: SES, attendance: [], funnel: [], disputes: DIS,
     ids: { products: productIds, clients: clientIds, clientEmails, enrollments: enrollmentIds, payments: paymentIds, refunds: refundIds, intents, failures: failIds, schedules: scheduleIds, disputes: disputeIds, disputeStripe },
   };
 }

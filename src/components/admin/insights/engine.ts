@@ -10,6 +10,16 @@ var STATUS_HE = ['פעיל', 'הסתיים', 'בוטל', 'מושהה'];
 
 var CUR = 'USD';
 function money(n) { var v = Math.round(n || 0), t; try { t = new Intl.NumberFormat('en-US', { style: 'currency', currency: CUR, maximumFractionDigits: 0, minimumFractionDigits: 0 }).format(Math.abs(v)); } catch (e) { t = String(Math.abs(v)); } return (v < 0 ? '−' : '') + t; }
+/** '3 תשלומים', 'תשלום אחד' (one), or the 'none' words for 0. */
+function cnt(n, one, many, none) { return n === 0 && none ? none : n === 1 ? one : n + ' ' + many; }
+/** The same date next month (or its last day): the coming month, so a monthly renewal on today's date is in it. */
+function monthAhead(day) { var x = new Date(EPOCH + day * DAY), y = x.getUTCFullYear(), m = x.getUTCMonth() + 1; return Math.min(dayOf(y, m, x.getUTCDate()), dayOf(y, m + 1, 1) - 1); }
+/** Money with cents, for Stripe fees ($1.14). */
+function money2(n) { var v = Math.round((n || 0) * 100) / 100, s; try { s = new Intl.NumberFormat('en-US', { style: 'currency', currency: CUR, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(v)); } catch (e) { s = Math.abs(v).toFixed(2); } return (v < 0 ? '−' : '') + s; }
+/** Stripe's fees on some payments, and whether any fee is known at all. */
+function fees(list) { var f = 0, known = false; for (var i = 0; i < list.length; i++) { f += list[i].fee; if (list[i].feeKnown) known = true; } return { fee: f, known: known }; }
+/** "עמלות Stripe $1.14 · נשאר $27.86", or '' when no fee is known yet. */
+function feeLine(list) { var x = fees(list); if (!x.known) return ''; var net = sum(list, function (p) { return p.net; }); return 'עמלות Stripe ' + money2(x.fee) + ' · נשאר ' + money2(net - x.fee); }
 function int(n) { return Math.round(n || 0).toLocaleString('en-US'); }
 function pct(a, b) { return b ? Math.round(a / b * 100) + '%' : '—'; }
 function mOf(day) { var t = new Date(EPOCH + day * DAY); return t.getUTCFullYear() * 12 + t.getUTCMonth(); }
@@ -29,7 +39,7 @@ export class InsightsEngine {
     this.props = props || {}; this.onChange = null; this.onAction = null;
     this.state = { d: null, err: null, tab: 'today', period: '12m', toast: '', menu: null,
       measure: 'net', by: 'product', grain: 'month', filters: [], drill: null, sel: {},
-      product: null, segment: null, q: null, wiPrice: null, wiLeave: 5, client: null, search: '', move: null, enrSel: null };
+      product: null, segment: null, q: null, wiPrice: null, wiLeave: 5, client: null, search: '', clientPage: 0, move: null, enrSel: null };
   }
   componentDidMount() {
     var self = this;
@@ -38,11 +48,14 @@ export class InsightsEngine {
   reload() { this._facts = null; this.componentDidMount(); }
   prep(raw) {
     var P = raw.products.map(function (p, i) { return { i: i, name: p[0], type: p[1], price: p[2] }; });
-    var C = raw.clients.map(function (c, i) { return { i: i, name: c[0], city: c[1], src: c[2], camp: c[3], first: c[4], exp: c[5], life: 0, last: -1, enr: [] }; });
+    var C = raw.clients.map(function (c, i) { return { i: i, name: c[0], city: c[1], src: c[2], camp: c[3], first: c[4], exp: c[5], life: 0, fees: 0, last: -1, enr: [] }; });
     var E = raw.enrollments.map(function (e, i) { var p = P[e[1]]; var o = { i: i, c: e[0], p: e[1], start: e[2], status: e[3], end: e[4], plan: e[5], coach: e[6], total: e[7], type: p.type, pays: [], att: [], fails: [], next: [] }; C[e[0]].enr.push(o); return o; });
-    var PAY = raw.payments.map(function (x, xi) { var e = E[x[1]], c = C[e.c]; var o = { i: xi, day: x[0], mi: mOf(x[0]), e: e, c: c, amt: x[2], ref: x[3], net: x[2] - x[3], method: x[4] }; e.pays.push(o); c.life += o.net; if (o.day > c.last) c.last = o.day; return o; });
+    var PAY = raw.payments.map(function (x, xi) { var e = E[x[1]], c = C[e.c]; var o = { i: xi, day: x[0], mi: mOf(x[0]), e: e, c: c, amt: x[2], ref: x[3], net: x[2] - x[3], method: x[4], fee: x[5] == null ? 0 : Number(x[5]) || 0, feeKnown: x[5] != null }; o.kept = o.net - o.fee; e.pays.push(o); c.life += o.net; c.fees += o.fee; if (o.day > c.last) c.last = o.day; return o; });
     var FAIL = raw.failures.map(function (x, xi) { var o = { i: xi, day: x[0], e: E[x[1]], amt: x[2], rec: x[3], tries: x[4] || 0, reason: x[5] || '' }; E[x[1]].fails.push(o); return o; });
     var SCH = raw.schedules.map(function (x, xi) { var o = { i: xi, day: x[0], e: E[x[1]], amt: x[2], st: x[3] }; E[x[1]].next.push(o); return o; });
+    // Subscription renewals still to come (projected, no payment row yet): counted in what's expected.
+    var REN = (raw.renewals || []).map(function (x) { return { day: x[0], e: E[x[1]], amt: x[2], st: 0, projected: true }; });
+    var EXP = SCH.filter(function (s) { return s.st === 0; }).concat(REN);
     var SES = raw.sessions.map(function (x) { return { day: x[0], e: E[x[1]], coach: x[2], st: x[3], charged: x[4] }; });
     raw.attendance.forEach(function (a) { E[a[0]].att.push({ mi: a[1], att: a[2], off: a[3] }); });
     var FUN = raw.funnel.map(function (f) { return { mi: f[0], p: f[1], s: f[2], visits: f[3], started: f[4] }; });
@@ -57,7 +70,7 @@ export class InsightsEngine {
     SCH.forEach(function (x, i) { x.id = (ids.schedules || [])[i] || ''; });
     DIS.forEach(function (x, i) { x.id = (ids.disputes || [])[i] || ''; x.stripeId = (ids.disputeStripe || [])[i] || ''; });
     // what the platform does not record yet (attendance, card expiry) stays out of view
-    return { hasAtt: raw.attendance.length > 0, hasExp: !!raw.cardExpiry, sample: !!raw.sample, today: raw.today, P: P, C: C, E: E, PAY: PAY, FAIL: FAIL, SCH: SCH, SES: SES, FUN: FUN, DIS: DIS, coaches: raw.coaches, sources: raw.sources, campaigns: raw.campaigns, cities: raw.cities };
+    return { hasAtt: raw.attendance.length > 0, hasExp: !!raw.cardExpiry, sample: !!raw.sample, today: raw.today, P: P, C: C, E: E, PAY: PAY, FAIL: FAIL, SCH: SCH, REN: REN, EXP: EXP, SES: SES, FUN: FUN, DIS: DIS, coaches: raw.coaches, sources: raw.sources, campaigns: raw.campaigns, cities: raw.cities };
   }
   setState(p) { this.state = Object.assign({}, this.state, p); if (this.onChange) this.onChange(); }
   toast(msg) { var self = this; this.setState({ toast: msg }); clearTimeout(this._t); this._t = setTimeout(function () { self.setState({ toast: '' }); }, 3400); }
@@ -106,7 +119,7 @@ export class InsightsEngine {
   table(head, rows) {
     return { isTable: true,
       head: head.map(function (h, i) { return { label: h, style: 'padding: 10px ' + (i === 0 ? '20px' : '10px') + '; text-align: start; font-size: 13px; font-weight: 600; white-space: nowrap;' }; }),
-      rows: rows.map(function (r) { return { style: 'border-top: 1px solid hsl(var(--border));' + (r.foot ? ' background: hsl(var(--muted) / 0.5); font-weight: 700; border-top: 2px solid hsl(var(--border));' : ''), cells: r.cells.map(function (x, i) {
+      rows: rows.map(function (r) { return { style: 'border-top: 1px solid hsl(var(--border));' + (r.hl ? ' background: ' + r.hl + ';' : '') + (r.foot ? ' background: hsl(var(--muted) / 0.5); font-weight: 700; border-top: 2px solid hsl(var(--border));' : ''), cells: r.cells.map(function (x, i) {
         var o = typeof x === 'object' ? x : { text: x };
         var td = 'padding: ' + (o.pick ? '6px' : '12px') + ' ' + (i === 0 ? (o.pick ? '12px' : '20px') : '10px') + '; text-align: start; white-space: nowrap;' + (i === 0 ? ' max-width: 300px; overflow: hidden; text-overflow: ellipsis;' : '');
         var color = o.color ? ' color: ' + o.color + ';' : '';
@@ -172,6 +185,16 @@ export class InsightsEngine {
   doAct(label, act) { var self = this; return function () { if (act && self.onAction) self.onAction(act); else self.toast('בקרוב: ' + label); }; }
 
   // ---------- derived facts ----------
+  /** How much of what's charged really arrives, from the last 6 months: charges
+   *  that went through vs. declines never collected. Fewer than 10 charges is
+   *  too little to judge, so nothing is taken off (rate 1, known false). */
+  successRate(d) {
+    var t = d.today;
+    var ok = d.PAY.filter(function (p) { return p.day >= t - 182 && p.day <= t; }).length;
+    var lost = d.FAIL.filter(function (f) { return f.rec < 0 && f.day >= t - 182 && f.day <= t; }).length;
+    var n = ok + lost;
+    return n < 10 ? { rate: 1, known: false, n: n } : { rate: ok / n, known: true, n: n };
+  }
   facts(d) {
     if (this._facts && this._facts.d === d) return this._facts;
     var t = d.today;
@@ -207,27 +230,30 @@ export class InsightsEngine {
     var now = new Date(EPOCH + t * DAY), mi = mOf(t), monthEnd = dayOf(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) - 1;
     var inMonth = d.PAY.filter(function (p) { return p.mi === mi; });
     var lastMonthSame = d.PAY.filter(function (p) { return p.mi === mi - 1 && new Date(EPOCH + p.day * DAY).getUTCDate() <= now.getUTCDate(); });
-    var expected = d.SCH.filter(function (s) { return s.st === 0 && s.day > t && s.day <= monthEnd; });
+    var expected = d.EXP.filter(function (s) { return s.day > t && s.day <= monthEnd; });
     var ovAmt = sum(F.overdue, function (s) { return s.amt; }) + sum(F.openFails, function (f) { return f.amt; });
     var yesterday = d.PAY.filter(function (p) { return p.day === t - 1; });
-    var todayDue = d.SCH.filter(function (s) { return s.st === 0 && s.day === t + 1; });
+    var todayDue = d.EXP.filter(function (s) { return s.day === t + 1; });
     var monthFails = d.FAIL.filter(function (f) { return mOf(f.day) === mi || mOf(f.day) === mi - 1; });
     var recovered = monthFails.filter(function (f) { return f.rec >= 0; });
-    var next30 = d.SCH.filter(function (s) { return s.st === 0 && s.day > t && s.day <= t + 30; });
-    var realistic = sum(next30, function (s) { return s.amt * (s.e.type === 'club' ? 0.93 : 0.96); });
+    var next30 = d.EXP.filter(function (s) { return s.day > t && s.day <= monthAhead(t); });
+    var rate = this.successRate(d);
+    var realistic = sum(next30, function (s) { return s.amt; }) * rate.rate;
     var mtd = sum(inMonth, function (p) { return p.net; }), lmtd = sum(lastMonthSame, function (p) { return p.net; });
     var cards = [];
     cards.push(this.card({ title: 'סיכום הבוקר', sub: dLabel(t), body: this.text([
-      ['אתמול נכנסו ', { text: money(sum(yesterday, function (p) { return p.net; })), b: true }, ' מ־' + yesterday.length + ' תשלומים. מחר ייגבו אוטומטית ', { text: money(sum(todayDue, function (s) { return s.amt; })), b: true }, ' מ־' + todayDue.length + ' לקוחות.'],
-      ['מתחילת החודש נכנסו ', { text: money(mtd), b: true }, ', ', { text: (mtd >= lmtd ? '▲ ' : '▼ ') + pct(Math.abs(mtd - lmtd), lmtd), color: mtd >= lmtd ? 'var(--ins-green)' : 'var(--ins-red)' }, ' לעומת אותם ימים בחודש שעבר.'],
+      (yesterday.length ? ['אתמול נכנסו ', { text: money(sum(yesterday, function (p) { return p.net; })), b: true }, ' מ' + cnt(yesterday.length, 'תשלום אחד', 'תשלומים') + (fees(yesterday).known ? ' (עמלות Stripe ' + money2(fees(yesterday).fee) + ')' : '') + '. '] : ['אתמול לא נכנסו תשלומים. ']).concat(todayDue.length ? ['מחר ייגבו אוטומטית ', { text: money(sum(todayDue, function (s) { return s.amt; })), b: true }, ' מ' + cnt(todayDue.length, 'לקוח אחד', 'לקוחות') + '.'] : ['מחר לא מתוכננים חיובים אוטומטיים.']),
+      lmtd ? ['מתחילת החודש נכנסו ', { text: money(mtd), b: true }, ', ', { text: (mtd >= lmtd ? '▲ ' : '▼ ') + pct(Math.abs(mtd - lmtd), lmtd), color: mtd >= lmtd ? 'var(--ins-green)' : 'var(--ins-red)' }, ' לעומת ' + money(lmtd) + ' באותם ימים בחודש שעבר.' + (fees(inMonth).known ? ' אחרי עמלות Stripe נשארו ' + money2(mtd - fees(inMonth).fee) + '.' : '')] : ['מתחילת החודש נכנסו ', { text: money(mtd), b: true }, '. ' + (fees(inMonth).known ? 'אחרי עמלות Stripe נשארו ' + money2(mtd - fees(inMonth).fee) + '. ' : '') + 'באותם ימים בחודש שעבר לא נכנס כסף, אז אין עם מה להשוות.'],
       (function () { var w = []; if (F.openFails.length) w.push({ text: F.openFails.length + ' חיובים שנכשלו', pick: go('collect') }); if (F.overdue.length) w.push({ text: F.overdue.length + ' תשלומים באיחור', pick: go('collect') }); if (d.hasAtt && F.risk.length) w.push({ text: F.risk.length + ' חברי מועדון שהפסיקו להגיע', pick: go('clients', { segment: 'risk' }) }); if (d.hasExp && F.expiring.length) w.push({ text: F.expiring.length + ' כרטיסים שפגים בקרוב', pick: go('collect') }); if (!w.length) return ['אין כרגע חיובים שנכשלו או תשלומים באיחור.']; var out = ['מחכים לך: ']; w.forEach(function (x, i) { if (i) out.push(i === w.length - 1 ? ' ו־' : ', '); out.push(x); }); out.push('.'); return out; })()
     ]) }));
     cards.push(this.card({ body: this.kpis([
-      { label: 'נכנס החודש', value: money(mtd), note: inMonth.length + ' תשלומים · אחרי החזרים', tone: 'green', pick: go('explore', { measure: 'net', by: 'type' }) },
-      { label: 'צפוי עד סוף החודש', value: money(sum(expected, function (s) { return s.amt; })), note: expected.length + ' חיובים מתוכננים', tone: 'purple', pick: go('collect') },
-      { label: 'באיחור / נכשל', value: money(ovAmt), note: (F.overdue.length + F.openFails.length) + ' תשלומים פתוחים', tone: 'orange', pick: go('collect') },
-      { label: 'צפי ל־30 יום', value: money(realistic), note: 'מתוך ' + money(sum(next30, function (s) { return s.amt; })) + ' מתוכננים, לפי שיעור ההצלחה', tone: 'gray' },
-      { label: 'חיובים שנכשלו והוחזרו', value: pct(recovered.length, monthFails.length), note: recovered.length + ' מתוך ' + monthFails.length + ' בחודשיים האחרונים', tone: 'gray', pick: go('collect') }
+      { label: 'נכנס החודש', value: money(mtd), note: cnt(inMonth.length, 'תשלום אחד', 'תשלומים', 'אין תשלומים עדיין') + ' · אחרי החזרים' + (fees(inMonth).known ? ' · ' + feeLine(inMonth) : ''), tone: 'green', pick: go('explore', { measure: 'net', by: 'type' }) },
+      // Stripe's fees this month: share of what came in, and last month's.
+      (function () { var fm = fees(inMonth), lm = d.PAY.filter(function (p) { return p.mi === mi - 1; }), fl = fees(lm); return { label: 'עמלות Stripe החודש', value: fm.known ? money2(fm.fee) : '—', note: fm.known ? (mtd ? Math.round(fm.fee / mtd * 1000) / 10 + '% מההכנסה' : '') + (fl.known ? ' · בחודש שעבר ' + money2(fl.fee) : '') : 'עוד אין עמלות ידועות החודש', tone: 'gray', pick: go('explore', { measure: 'fees', by: 'type' }) }; })(),
+      { label: 'צפוי עד סוף החודש', value: money(sum(expected, function (s) { return s.amt; })), note: cnt(expected.length, 'חיוב אחד מתוכנן', 'חיובים מתוכננים', 'אין חיובים מתוכננים עד סוף החודש'), tone: 'purple', pick: go('collect') },
+      { label: 'באיחור / נכשל', value: money(ovAmt), note: cnt(F.overdue.length + F.openFails.length, 'תשלום פתוח אחד', 'תשלומים פתוחים', 'אין תשלומים פתוחים'), tone: 'orange', pick: go('collect') },
+      { label: 'צפי לחודש הקרוב', value: money(realistic), note: next30.length ? (rate.known ? 'מתוך ' + money(sum(next30, function (s) { return s.amt; })) + ' מתוכננים · ' + Math.round(rate.rate * 100) + '% מהחיובים עוברים' : cnt(next30.length, 'חיוב אחד מתוכנן', 'חיובים מתוכננים') + ' עד ' + dLabel(monthAhead(t))) : 'אין חיובים מתוכננים עד ' + dLabel(monthAhead(t)), tone: 'gray' },
+      { label: 'חיובים שנכשלו והוחזרו', value: monthFails.length ? pct(recovered.length, monthFails.length) : 'אין', note: monthFails.length ? recovered.length + ' מתוך ' + monthFails.length + ' בחודשיים האחרונים' : 'לא היו חיובים שנכשלו בחודשיים האחרונים', tone: 'gray', pick: go('collect') }
     ]) }));
     // needs you
     var todo = [];
@@ -237,7 +263,9 @@ export class InsightsEngine {
     F.expiring.slice(0, 2).forEach(function (c) { todo.push({ tone: 'gray', title: 'הכרטיס פג ב־' + dLabel(c.exp) + ' · ' + c.name, sub: 'יש לו עוד תשלומים מתוכננים', actions: [{ label: 'בקשת כרטיס חדש', pick: self.doAct('בקשת כרטיס חדש', { type: 'cardLink', userId: c.id }) }] }); });
     var stuck = d.E.filter(function (e) { return e.status === 0 && e.type !== 'club' && e.pays.length === 0; })[0];
     if (stuck) todo.push({ tone: 'gray', title: 'ההרשמה לא הושלמה · ' + d.C[stuck.c].name, sub: d.P[stuck.p].name + ' · הקישור נשלח לפני ' + Math.max(1, t - stuck.start) + ' ימים', actions: [{ label: 'שליחת הקישור שוב', pick: self.doAct('שליחת הקישור שוב', { type: 'enrollment', enrollmentId: stuck.id }) }] });
-    cards.push(this.card({ title: 'דורש טיפול', sub: (F.openFails.length + F.overdue.length + F.expiring.length) + ' פריטים', span: 'wide', body: this.list(todo, 'לכל הגבייה ←', go('collect')) }));
+    if (!todo.length) todo.push({ tone: 'green', title: 'אין כרגע מה לטפל בו', sub: 'אין חיובים שנכשלו, תשלומים באיחור, מחלוקות בבנק או הרשמות שנתקעו' });
+    var todoCount = todo.length - (todo[0].tone === 'green' ? 1 : 0);
+    cards.push(this.card({ title: 'דורש טיפול', sub: cnt(todoCount, 'פריט אחד', 'פריטים', 'הכול בסדר'), span: 'wide', body: this.list(todo, 'לכל הגבייה ←', go('collect')) }));
     // opportunities
     var fun = d.FUN.filter(function (f) { return f.mi >= mi - 1; });
     var started = sum(fun, function (f) { return f.started; });
@@ -248,25 +276,37 @@ export class InsightsEngine {
     var opp = [
       { n: Math.max(0, started - paidRecent), tone: 'purple', title: Math.max(0, started - paidRecent) + ' התחילו הרשמה ולא סיימו', sub: 'בחודשיים האחרונים · השם והמייל שמורים' },
       { n: courseDone.length, tone: 'purple', title: courseDone.length + ' סיימו קורס ועוד לא בתוכנית ההכשרה', sub: 'הצעד הטבעי הבא' },
-      { n: fans.length, tone: 'purple', title: fans.length + ' חברי מועדון פעילים מאוד בלי קורס', sub: 'מגיעים ל־80% מהמפגשים ומעלה' },
+      { n: d.hasAtt ? fans.length : 0, tone: 'purple', title: fans.length + ' חברי מועדון פעילים מאוד בלי קורס', sub: 'מגיעים ל־80% מהמפגשים ומעלה' },
       { n: cancelledClub.length, tone: 'purple', title: cancelledClub.length + ' עזבו את המועדון ב־90 יום', sub: 'מייל "מתגעגעים" עם חודש במתנה' }
     ].filter(function (o) { return o.n > 0; });
     if (opp.length) cards.push(this.card({ title: 'הזדמנויות', sub: 'כסף שמחכה על השולחן', span: 'narrow', body: this.list(opp) }));
     // forecast chart: 12 weeks back (actual) + 12 weeks ahead (scheduled)
-    var series = [];
+    // Money in counts up to today, including today (this week's bar too);
+    // money expected counts from today on.
+    var series = [], totAct = 0, totExp = 0, top = 0, inWin = [];
     for (var w = -12; w < 13; w++) {
       var s0 = t + w * 7, s1 = s0 + 6;
-      var act = w < 0 ? sum(d.PAY.filter(function (p) { return p.day >= s0 && p.day <= s1; }), function (p) { return p.net; }) : 0;
-      var exp = w >= 0 ? sum(d.SCH.filter(function (s) { return s.st === 0 && s.day >= s0 && s.day <= s1; }), function (s) { return s.amt; }) : 0;
-      series.push({ label: w % 4 === 0 ? (w === 0 ? 'היום' : dLabel(s0).slice(0, -3)) : '', tip: dLabel(s0) + ': ' + (w < 0 ? 'נכנס ' + money(act) : 'צפוי ' + money(exp)), segs: [{ v: act, color: '#2f9e64' }, { v: exp, color: '#b7a4d6' }] });
+      var wk = d.PAY.filter(function (p) { return p.day >= s0 && p.day <= s1 && p.day <= t; }); inWin = inWin.concat(wk);
+      var act = sum(wk, function (p) { return p.net; });
+      var exp = sum(d.EXP.filter(function (s) { return s.day >= s0 && s.day <= s1 && s.day >= t; }), function (s) { return s.amt; });
+      totAct += act; totExp += exp; if (act + exp > top) top = act + exp;
+      var tipParts = [];
+      if (act || w < 0) tipParts.push('נכנס ' + money(act) + (fees(wk).known ? ' (עמלות ' + money2(fees(wk).fee) + ')' : ''));
+      if (exp || w >= 0) tipParts.push('צפוי ' + money(exp));
+      series.push({ label: w % 4 === 0 ? (w === 0 ? 'היום' : dLabel(s0).slice(0, -3)) : '', tip: 'שבוע מ־' + dLabel(s0) + ': ' + tipParts.join(' · '), segs: [{ v: act, color: '#2f9e64' }, { v: exp, color: '#b7a4d6' }] });
     }
-    cards.push(this.card({ title: 'תזרים: 12 שבועות אחורה ו־12 קדימה', sub: 'ירוק נכנס · סגול צפוי לפי מה שמתוכנן', body: this.bars(series, { h: 170 }) }));
+    var flowSummary = this.text([
+      totAct || totExp
+        ? ['נכנסו ', { text: money(totAct), b: true, color: '#2f9e64' }, ' ב־12 השבועות האחרונים' + (fees(inWin).known ? ' (מתוכם ' + money2(fees(inWin).fee) + ' עמלות Stripe)' : '') + ', וצפויים ', { text: money(totExp), b: true }, ' ב־12 הבאים. השבוע הגבוה: ', { text: money(top), b: true }, '. העבירו את העכבר על עמודה לסכום של השבוע.']
+        : ['אין עדיין תשלומים ב־12 השבועות האחרונים ואין תשלומים מתוכננים ב־12 הבאים.'],
+    ]);
+    cards.push(this.card({ title: 'תזרים: 12 שבועות אחורה ו־12 קדימה', sub: 'ירוק נכנס · סגול צפוי לפי מה שמתוכנן', body: [flowSummary, this.bars(series, { h: 170 })] }));
     return { title: '', cards: cards };
   }
 
   explore(d, r) {
     var self = this, st = this.state;
-    var MEAS = [['net', 'הכנסה נטו'], ['gross', 'תשלומים שהתקבלו'], ['refunds', 'החזרים'], ['failed', 'חיובים שנכשלו ($)'], ['newEnr', 'הרשמות חדשות'], ['clients', 'לקוחות משלמים'], ['avg', 'ממוצע לתשלום']];
+    var MEAS = [['net', 'הכנסה נטו'], ['gross', 'תשלומים שהתקבלו'], ['refunds', 'החזרים'], ['fees', 'עמלות Stripe'], ['kept', 'נשאר אחרי עמלות'], ['failed', 'חיובים שנכשלו ($)'], ['newEnr', 'הרשמות חדשות'], ['clients', 'לקוחות משלמים'], ['avg', 'ממוצע לתשלום']];
     var BYS = [['product', 'מוצר'], ['type', 'סוג מוצר'], ['plan', 'אופן תשלום'], ['source', 'מקור הלקוח'], ['campaign', 'קמפיין'], ['newret', 'לקוח חדש / חוזר'], ['country', 'מדינה'], ['city', 'עיר'], ['coach', 'מלווה'], ['method', 'אמצעי תשלום']];
     var GR = [['week', 'שבוע־שבוע'], ['month', 'חודש־חודש'], ['quarter', 'רבעון־רבעון']];
     var k = st.measure, by = st.by;
@@ -287,6 +327,7 @@ export class InsightsEngine {
     else { recs = d.PAY.filter(function (p) { return inR(p.day, r.s, r.e) && pass(p); }); prevRecs = d.PAY.filter(function (p) { return inR(p.day, r.ps, r.pe) && pass(p); }); }
     var val = function (list) {
       if (k === 'net') return sum(list, function (p) { return p.net; }); if (k === 'gross') return sum(list, function (p) { return p.amt; }); if (k === 'refunds') return sum(list, function (p) { return p.ref; });
+      if (k === 'fees') return sum(list, function (p) { return p.fee; }); if (k === 'kept') return sum(list, function (p) { return p.kept; });
       if (k === 'failed') return sum(list, function (p) { return p.amt; }); if (k === 'newEnr') return list.length;
       if (k === 'clients') { var s = {}; list.forEach(function (p) { s[p.e.c] = 1; }); return Object.keys(s).length; }
       return list.length ? sum(list, function (p) { return p.net; }) / list.length : 0;
@@ -411,7 +452,7 @@ export class InsightsEngine {
     var mi = mOf(t), cards = [];
     var dPct = prev ? Math.round((cur - prev) / prev * 100) : 0;
     var k = [
-      { label: 'הכנסה ב' + r.label, value: money(cur), note: prev ? (dPct >= 0 ? '▲ ' : '▼ ') + Math.abs(dPct) + '% לעומת התקופה שלפני' : '', noteColor: dPct >= 0 ? 'var(--ins-green)' : 'var(--ins-red)' },
+      { label: 'הכנסה ב' + r.label, value: money(cur), note: (prev ? (dPct >= 0 ? '▲ ' : '▼ ') + Math.abs(dPct) + '% לעומת התקופה שלפני' : '') + (fees(inP).known ? (prev ? ' · ' : '') + feeLine(inP) : ''), noteColor: dPct >= 0 ? 'var(--ins-green)' : 'var(--ins-red)' },
       { label: 'לקוחות', value: int(nClients), note: int(enr.filter(function (e) { return e.start >= r.s; }).length) + ' הרשמות חדשות בתקופה' },
       { label: 'לקוח מכניס בממוצע', value: money(nClients ? life / nClients : 0), note: 'מאז ההשקה' }
     ];
@@ -494,29 +535,41 @@ export class InsightsEngine {
     var seg = this.segments(d);
     var defs = [['new', 'חדשים', '30 יום ראשונים', 'green'], ['active', 'פעילים', 'קנו או במנוי פעיל', 'purple'], ['risk', 'בסיכון', 'חיוב נכשל, כרטיס פג, או לא מגיעים', 'red'], ['sleeping', 'רדומים', 'לא קנו 2–6 חודשים', 'orange'], ['lost', 'אבודים', 'לא קנו מעל חצי שנה', 'gray']];
     var cards = [];
-    cards.push(this.card({ body: this.kpis(defs.map(function (x) { var l = seg[x[0]]; return { label: x[1], value: int(l.length), note: money(sum(l, function (c) { return c.life; })) + ' הכניסו · ' + x[2], tone: x[3], pick: function () { self.setState({ segment: x[0] }); } }; })) }));
-    var cur = st.segment || ['risk', 'new', 'active', 'sleeping', 'lost'].filter(function (k) { return seg[k].length; })[0] || 'active';
-    var list = seg[cur].slice().sort(function (a, b) { return b.life - a.life; });
-    var why = function (c) {
-      if (cur !== 'risk') { var last = c.enr.slice().sort(function (a, b) { return b.start - a.start; })[0]; return d.P[last.p].name + (c.last >= 0 ? ' · תשלום אחרון ' + dLabel(c.last) : ''); }
-      var F = self.facts(d);
-      if (F.openFails.some(function (f) { return f.e.c === c.i; })) return 'החיוב האחרון נכשל';
-      if (F.expiring.indexOf(c) >= 0) return 'הכרטיס פג ב־' + dLabel(c.exp);
-      return 'לא הגיע לרוב המפגשים בחודשיים האחרונים';
-    };
-    var acts = [];
-    cards.push(this.card({ title: pick(defs, cur) + ' · ' + int(list.length) + ' לקוחות', sub: 'הכי שווים קודם', span: 'wide', body: this.list(list.slice(0, 8).map(function (c) { return { tone: pick(defs.map(function (x) { return [x[0], x[3]]; }), cur), title: c.name + ' · ' + d.cities[c.city][0], sub: why(c), value: money(c.life), actions: [{ label: 'כרטיס לקוח', pick: function () { self.setState({ client: c.i }); } }].concat(acts.map(function (a) { return { label: a[0], pick: self.doAct(a[0], /מייל|תזכורת|ברוכים/.test(a[0]) ? { type: 'email', email: c.email } : null) }; })) }; }), '') }));
-    // every client: search, then open the card
-    var qy = (st.search || '').trim();
-    var found = d.C.filter(function (c) { return !qy || c.name.indexOf(qy) >= 0 || d.cities[c.city][0].indexOf(qy) >= 0; }).sort(function (a, b) { return b.life - a.life; });
-    cards.push(this.card({ title: 'כל הלקוחות', sub: int(found.length) + ' לקוחות' + (found.length > 25 ? ' · מוצגים 25 הכי שווים' : ''), body: { isSearch: true, value: st.search || '', placeholder: 'חיפוש לפי שם או עיר', onSearch: function (e) { self.setState({ search: e && e.target ? e.target.value : '' }); } } }));
-    cards.push(this.card({ body: this.table(['לקוח', 'עיר', 'מקור', 'רכישות', 'קנייה אחרונה', 'הכניס'], found.slice(0, 25).map(function (c) { var last = c.enr.slice().sort(function (a, b) { return b.start - a.start; })[0]; return { cells: [{ text: c.name, pick: function () { self.setState({ client: c.i }); } }, d.cities[c.city][0], d.sources[c.src], int(c.enr.length), last ? d.P[last.p].name.slice(0, 28) + ' · ' + dLabel(last.start) : '—', { text: money(c.life), bold: true }] }; })) }));
+    // The tiles filter the list below; the same tile again shows everyone.
+    cards.push(this.card({ body: this.kpis(defs.map(function (x) { var l = seg[x[0]]; var on = st.segment === x[0]; return { label: x[1] + (on ? ' · מסונן' : ''), value: int(l.length), note: money(sum(l, function (c) { return c.life; })) + ' הכניסו · ' + x[2], tone: x[3], pick: function () { self.setState({ segment: on ? null : x[0], clientPage: 0 }); } }; })) }));
+    // How much clients are worth (and by source): under the tiles, above the list.
     // value distribution
     var bands = [[0, 100], [100, 500], [500, 1500], [1500, 5000], [5000, 1e9]];
     cards.push(this.card({ title: 'כמה לקוח שווה', sub: 'כל הלקוחות לפי כמה הכניסו', span: 'narrow', body: this.meters(bands.map(function (b) { var n = d.C.filter(function (c) { return c.life >= b[0] && c.life < b[1]; }).length; return { name: b[1] > 1e8 ? money(5000) + ' ומעלה' : money(b[0]) + '–' + money(b[1]), value: int(n), v: n }; })) }));
     // by source: value
     var bySrc = groupBy(d.C, function (c) { return c.src; });
     if (d.sources.length > 1) cards.push(this.card({ title: 'מאיזה מקור מגיעים הלקוחות הכי שווים', sub: 'ממוצע הכנסה ללקוח', span: 'narrow', body: this.meters(Object.keys(bySrc).map(function (s) { var l = bySrc[s]; return { name: d.sources[s] + ' · ' + l.length, value: money(sum(l, function (c) { return c.life; }) / l.length), v: sum(l, function (c) { return c.life; }) / l.length, color: '#3b78c4', pick: go('explore', { by: 'source', measure: 'net' }) }; }).sort(function (a, b) { return b.v - a.v; })) }));
+    var cur = st.segment || null;
+    var isNew = {}; seg.new.forEach(function (c) { isNew[c.i] = 1; });
+    var inSeg = cur ? {} : null; if (cur) seg[cur].forEach(function (c) { inSeg[c.i] = 1; });
+    var why = function (c) {
+      var F = self.facts(d);
+      if (F.openFails.some(function (f) { return f.e.c === c.i; })) return 'החיוב האחרון נכשל';
+      if (F.expiring.indexOf(c) >= 0) return 'הכרטיס פג ב־' + dLabel(c.exp);
+      return 'לא הגיע לרוב המפגשים בחודשיים האחרונים';
+    };
+    // every client: search, then open the card. New clients first, in green.
+    var qy = (st.search || '').trim();
+    var found = d.C.filter(function (c) { return (!inSeg || inSeg[c.i]) && (!qy || c.name.indexOf(qy) >= 0 || d.cities[c.city][0].indexOf(qy) >= 0); })
+      .sort(function (a, b) { return (isNew[b.i] ? 1 : 0) - (isNew[a.i] ? 1 : 0) || b.life - a.life; });
+    var newShown = found.filter(function (c) { return isNew[c.i]; }).length;
+    var title = cur ? pick(defs, cur) + ' · ' + int(found.length) + ' לקוחות' : 'כל הלקוחות';
+    var sub = (cur ? 'לחיצה שוב על הריבוע מציגה את כולם' : int(found.length) + ' לקוחות') + (newShown && cur !== 'new' ? ' · ' + cnt(newShown, 'לקוח חדש אחד מסומן', 'חדשים מסומנים') + ' בירוק ומופיעים ראשונים' : '');
+    cards.push(this.card({ title: title, sub: sub, body: { isSearch: true, value: st.search || '', placeholder: 'חיפוש לפי שם או עיר', onSearch: function (e) { self.setState({ search: e && e.target ? e.target.value : '', clientPage: 0 }); } } }));
+    // 20 a page.
+    var PER = 10, pages = Math.max(1, Math.ceil(found.length / PER)), page = Math.min(st.clientPage || 0, pages - 1);
+    // The portal's usual pagination row (TabPagination): Page X of Y, Previous / Next.
+    var pager = pages > 1 ? { isPager: true, page: page + 1, total: found.length, pageSize: PER, onPage: function (n) { self.setState({ clientPage: n - 1 }); } } : null;
+    cards.push(this.card({ body: [this.table(['לקוח', 'עיר', 'מקור', 'רכישות', cur === 'risk' ? 'למה בסיכון' : 'קנייה אחרונה', 'הכניס', 'עמלות Stripe'], found.slice(page * PER, (page + 1) * PER).map(function (c) {
+      var last = c.enr.slice().sort(function (a, b) { return b.start - a.start; })[0];
+      var fresh = !!isNew[c.i];
+      return { hl: fresh ? 'var(--ins-green-bg)' : '', cells: [{ text: (fresh ? 'חדש · ' : '') + c.name, pick: function () { self.setState({ client: c.i }); } }, d.cities[c.city][0] === 'לא ידוע' ? '—' : d.cities[c.city][0], d.sources[c.src], int(c.enr.length), cur === 'risk' ? why(c) : last ? d.P[last.p].name.slice(0, 28) + ' · ' + dLabel(last.start) : '—', { text: money(c.life), bold: true }, c.fees ? money2(c.fees) : '—'] };
+    }))].concat(pager ? [pager] : []) }));
     return { title: 'לקוחות', subtitle: 'מי חדש, מי פעיל, מי בסיכון, ואת מי אפשר להחזיר', cards: cards };
   }
 
@@ -616,7 +669,7 @@ export class InsightsEngine {
     [['new', 'חדש'], ['active', 'פעיל'], ['risk', 'בסיכון'], ['sleeping', 'רדום'], ['lost', 'אבוד']].forEach(function (x) { if (seg[x[0]].indexOf(c) >= 0) segName = x[1]; });
     var cards = [];
     cards.push(this.card({ body: this.kpis([
-      { label: 'הכניס מאז ומעולם', value: money(c.life), note: refunds ? 'אחרי ' + money(refunds) + ' החזרים' : 'בלי החזרים', tone: 'green' },
+      { label: 'הכניס מאז ומעולם', value: money(c.life), note: (refunds ? 'אחרי ' + money(refunds) + ' החזרים' : 'בלי החזרים') + (fees(pays).known ? ' · ' + feeLine(pays) : ''), tone: 'green' },
       { label: 'רכישות', value: int(enr.length), note: enr.filter(function (e) { return e.status === 0 || e.status === 3; }).length + ' פעילות עכשיו', tone: 'purple' },
       { label: 'עוד ייכנס', value: money(sum(upcoming, function (s) { return s.amt; })), note: upcoming.length + ' חיובים מתוכננים', tone: 'gray' },
       { label: 'פתוח / באיחור', value: money(openDebt), note: openDebt ? 'יש מה לגבות' : 'הכול שולם', tone: openDebt ? 'orange' : 'gray' },
@@ -637,14 +690,14 @@ export class InsightsEngine {
     // every purchase
     var panel = this.movePanel(d, c) || this.enrPanel(d, c);
     if (panel) cards.splice(1, 0, panel);
-    cards.push(this.card({ title: 'כל הרכישות', sub: 'לחיצה על רכישה פותחת את הפעולות שלה', body: this.table(['מוצר', 'סוג', 'התחיל', 'אופן תשלום', 'מצב', 'שולם', 'עוד ייכנס', 'מלווה'], enr.map(function (e) {
+    cards.push(this.card({ title: 'כל הרכישות', sub: 'לחיצה על רכישה פותחת את הפעולות שלה', body: this.table(['מוצר', 'סוג', 'התחיל', 'אופן תשלום', 'מצב', 'שולם', 'עמלות Stripe', 'עוד ייכנס', 'מלווה'], enr.map(function (e) {
       var paid = sum(e.pays, function (p) { return p.net; }), rest = sum(e.next.filter(function (s) { return s.st === 0; }), function (s) { return s.amt; });
       var stc = e.status === 2 ? 'var(--ins-red)' : e.status === 0 ? 'var(--ins-green)' : e.status === 3 ? 'var(--ins-orange)' : 'hsl(var(--muted-foreground))';
-      return { cells: [{ text: d.P[e.p].name, on: st.enrSel === e.i, pick: function () { self.setState({ enrSel: e.i, move: null }); } }, TYPE_HE[e.type], dLabel(e.start), PLAN_HE[e.plan], { text: STATUS_HE[e.status], color: stc, bold: true }, { text: money(paid), bold: true }, rest ? money(rest) : '—', e.coach >= 0 ? d.coaches[e.coach] : '—'] };
-    }).concat([{ foot: true, cells: [{ text: 'סה״כ', bold: true }, '', '', '', '', { text: money(c.life), bold: true }, money(sum(upcoming, function (s) { return s.amt; })), ''] }])) }));
+      return { cells: [{ text: d.P[e.p].name, on: st.enrSel === e.i, pick: function () { self.setState({ enrSel: e.i, move: null }); } }, TYPE_HE[e.type], dLabel(e.start), PLAN_HE[e.plan], { text: STATUS_HE[e.status], color: stc, bold: true }, { text: money(paid), bold: true }, fees(e.pays).known ? money2(fees(e.pays).fee) : '—', rest ? money(rest) : '—', e.coach >= 0 ? d.coaches[e.coach] : '—'] };
+    }).concat([{ foot: true, cells: [{ text: 'סה״כ', bold: true }, '', '', '', '', { text: money(c.life), bold: true }, fees(pays).known ? money2(fees(pays).fee) : '—', money(sum(upcoming, function (s) { return s.amt; })), ''] }])) }));
     // every money movement
     var ev = [];
-    pays.forEach(function (p) { ev.push({ t: 'pay', i: p.i, day: p.day, prod: d.P[p.e.p].name, kind: 'תשלום', amt: p.amt, note: p.method ? 'ידני' : 'כרטיס', color: 'var(--ins-green)' }); if (p.ref) ev.push({ t: 'refund', i: p.i, day: p.day, prod: d.P[p.e.p].name, kind: 'החזר', amt: -p.ref, note: 'הוחזר ללקוח', color: 'hsl(var(--muted-foreground))' }); });
+    pays.forEach(function (p) { ev.push({ t: 'pay', i: p.i, day: p.day, prod: d.P[p.e.p].name, kind: 'תשלום', amt: p.amt, note: (p.method ? 'ידני' : 'כרטיס') + (p.feeKnown && p.fee ? ' · עמלת Stripe ' + money2(p.fee) : ''), color: 'var(--ins-green)' }); if (p.ref) ev.push({ t: 'refund', i: p.i, day: p.day, prod: d.P[p.e.p].name, kind: 'החזר', amt: -p.ref, note: 'הוחזר ללקוח', color: 'hsl(var(--muted-foreground))' }); });
     fails.forEach(function (f) { ev.push({ t: 'fail', i: f.i, day: f.day, prod: d.P[f.e.p].name, kind: 'נכשל', amt: f.amt, note: f.rec >= 0 ? 'נגבה ב־' + dLabel(f.rec) : 'עדיין פתוח', color: f.rec >= 0 ? 'var(--ins-orange)' : 'var(--ins-red)' }); });
     sch.forEach(function (s) { ev.push({ t: 'sch', i: s.i, day: s.day, prod: d.P[s.e.p].name, kind: s.st === 3 ? 'בעיבוד' : s.st === 2 ? 'מושהה' : s.st ? 'באיחור' : 'מתוכנן', amt: s.amt, note: s.st === 3 ? 'מתעדכן בעוד כמה שניות' : s.st === 2 ? 'התשלומים מושהים' : s.st ? Math.max(1, t - s.day) + ' ימים' : 'ייגבה אוטומטית', color: s.st === 3 ? '#3b78c4' : s.st === 2 ? 'hsl(var(--muted-foreground))' : s.st ? 'var(--ins-red)' : 'hsl(var(--primary))' }); });
     ev.sort(function (a, b) { return b.day - a.day; });
@@ -722,7 +775,7 @@ export class InsightsEngine {
     };
     var paused = e.next.some(function (s) { return s.st === 2; });
     var paid = sum(e.pays, function (p) { return p.net; });
-    var items = [{ tone: 'purple', title: d.P[e.p].name + ' · ' + STATUS_HE[e.status], sub: 'התחיל ' + dLabel(e.start) + ' · ' + PLAN_HE[e.plan] + ' · שולם ' + money(paid) + (e.next.length ? ' · עוד ' + e.next.length + ' חיובים מתוכננים' : ''),
+    var items = [{ tone: 'purple', title: d.P[e.p].name + ' · ' + STATUS_HE[e.status], sub: 'התחיל ' + dLabel(e.start) + ' · ' + PLAN_HE[e.plan] + ' · שולם ' + money(paid) + (fees(e.pays).known ? ' (עמלות Stripe ' + money2(fees(e.pays).fee) + ')' : '') + (e.next.length ? ' · עוד ' + e.next.length + ' חיובים מתוכננים' : ''),
       actions: [{ label: 'לעמוד המוצר', pick: function () { self.setState({ tab: 'products', product: e.p, client: null, enrSel: null }); } }, A('פרטי תוכנית התשלומים', 'נפתחו כל התשלומים של ההרשמה, עם תאריכים וסכומים.')] }];
     var money_ = !e.id ? [] : [A('שליחת הקישור שוב', 'נפתח שליחת קישור ההרשמה, עם בחירת שפה.'), A('איפוס ההרשמה', 'נפתח איפוס: אפשר לאפס חתימה ו/או תשלום.')];
     if (e.id && (e.status === 0 || e.status === 3)) money_ = money_.concat([paused ? A('חידוש התשלומים', 'התשלומים חודשו.') : A('השהיית התשלומים', 'התשלומים הושהו עד שתחדשו.'), A('ביטול עם החזר', 'נפתח ביטול: סיבה וסכום החזר (עד ' + money(paid) + '). התשלומים הבאים מתבטלים.')]);
@@ -760,15 +813,15 @@ export class InsightsEngine {
     var Q = [
       ['month', 'כמה הכנסנו החודש לעומת החודש שעבר?'],
       ['grow', 'איזה מוצר צומח הכי מהר?'],
-      ['next30', 'כמה כסף צפוי להיכנס ב־30 הימים הקרובים?'],
+      ['next30', 'כמה כסף צפוי להיכנס בחודש הקרוב?'],
       ['risk', 'מי בסיכון לעזוב את המועדון?']
     ];
     if (!d.hasAtt) Q = Q.filter(function (q) { return q[0] !== 'risk'; });
     var ans = null;
-    if (st.q === 'month') { var now = new Date(EPOCH + t * DAY); var a = sum(d.PAY.filter(function (p) { return p.mi === mi; }), function (p) { return p.net; }), b = sum(d.PAY.filter(function (p) { return p.mi === mi - 1 && new Date(EPOCH + p.day * DAY).getUTCDate() <= now.getUTCDate(); }), function (p) { return p.net; }); ans = { big: money(a), text: 'מתחילת החודש, לעומת ' + money(b) + ' באותם ימים בחודש שעבר (' + (a >= b ? 'עלייה' : 'ירידה') + ' של ' + pct(Math.abs(a - b), b) + ').' }; }
+    if (st.q === 'month') { var now = new Date(EPOCH + t * DAY); var a = sum(d.PAY.filter(function (p) { return p.mi === mi; }), function (p) { return p.net; }), b = sum(d.PAY.filter(function (p) { return p.mi === mi - 1 && new Date(EPOCH + p.day * DAY).getUTCDate() <= now.getUTCDate(); }), function (p) { return p.net; }); var inM = d.PAY.filter(function (p) { return p.mi === mi; }); ans = { big: money(a), text: 'מתחילת החודש, לעומת ' + money(b) + ' באותם ימים בחודש שעבר (' + (a >= b ? 'עלייה' : 'ירידה') + ' של ' + pct(Math.abs(a - b), b) + ').' + (fees(inM).known ? ' ' + feeLine(inM) + '.' : '') }; }
     if (st.q === 'grow') { var g = d.P.map(function (p) { var c = sum(d.PAY.filter(function (x) { return x.e.p === p.i && x.mi >= mi - 2; }), function (x) { return x.net; }), q = sum(d.PAY.filter(function (x) { return x.e.p === p.i && x.mi >= mi - 5 && x.mi <= mi - 3; }), function (x) { return x.net; }); return { p: p, g: q ? (c - q) / q : 0, c: c }; }).sort(function (a, b) { return b.g - a.g; })[0]; ans = { big: g.p.name, text: 'עלה ב־' + Math.round(g.g * 100) + '% ב־3 החודשים האחרונים לעומת ה־3 שלפני (' + money(g.c) + ').' }; }
     if (st.q === 'source' && d.sources.length > 1) { var bs = groupBy(d.C, function (c) { return c.src; }); var best = Object.keys(bs).map(function (s) { return { s: d.sources[s], v: sum(bs[s], function (c) { return c.life; }) / bs[s].length, n: bs[s].length }; }).sort(function (a, b) { return b.v - a.v; })[0]; ans = { big: best.s, text: 'לקוח שמגיע מ' + best.s + ' מכניס בממוצע ' + money(best.v) + ' (' + best.n + ' לקוחות).' }; }
-    if (st.q === 'next30') { var n30 = d.SCH.filter(function (s) { return s.st === 0 && s.day > t && s.day <= t + 30; }); var plan = sum(n30, function (s) { return s.amt; }); ans = { big: money(plan * 0.95), text: 'מתוכננים ' + money(plan) + ' מ־' + n30.length + ' חיובים. לפי שיעור ההצלחה בפועל, כנראה ייכנסו בערך ' + money(plan * 0.95) + '.' }; }
+    if (st.q === 'next30') { var n30 = d.EXP.filter(function (s) { return s.day > t && s.day <= monthAhead(t); }); var plan = sum(n30, function (s) { return s.amt; }); var sr = this.successRate(d); ans = { big: money(plan * sr.rate), text: 'עד ' + dLabel(monthAhead(t)) + ' מתוכננים ' + money(plan) + ' מ' + cnt(n30.length, 'חיוב אחד', 'חיובים', 'אפס חיובים') + '. ' + (sr.known ? 'בחצי השנה האחרונה ' + Math.round(sr.rate * 100) + '% מהחיובים עברו, אז כנראה ייכנסו בערך ' + money(plan * sr.rate) + '.' : 'עוד אין מספיק חיובים כדי לדעת כמה מהם נכשלים (' + cnt(sr.n, 'חיוב אחד', 'חיובים', 'אף חיוב') + ' בחצי השנה האחרונה), אז זה הסכום המלא.') }; }
     if (st.q === 'risk') { ans = { big: F.risk.length + ' חברים', text: 'הם לא הגיעו לרוב המפגשים בחודשיים האחרונים. חברים כאלה עוזבים פי כמה יותר. הרשימה המלאה בלשונית לקוחות → בסיכון.' }; }
     if (st.q === 'price') { var club = d.P.filter(function (p) { return p.type === 'club'; })[0]; var act = d.E.filter(function (e) { return e.p === club.i && (e.status === 0 || e.status === 3); }).length; ans = { big: '+' + money((act - 5) * 40 - act * club.price).replace('−', '') + ' לחודש', text: 'ל' + club.name + ' יש ' + act + ' חברים פעילים. גם אם 5 יעזבו בגלל המחיר, ההכנסה החודשית תעלה מ־' + money(act * club.price) + ' ל־' + money((act - 5) * 40) + '.' }; }
     var cards = [this.card({ title: 'שאלו את המערכת', sub: 'בחרו שאלה', body: { isAsk: true, questions: Q.map(function (q) { var on = st.q === q[0]; return { label: q[1], on: on, pick: function () { self.setState({ q: q[0] }); }, style: 'min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid ' + (on ? 'hsl(var(--primary))' : 'hsl(var(--border))') + '; background: ' + (on ? 'hsl(var(--primary))' : 'hsl(var(--card))') + '; color: ' + (on ? 'hsl(var(--primary-foreground))' : 'hsl(var(--foreground))') + '; font-weight: ' + (on ? '600' : '500') + '; font-size: 14px; font-family: inherit; cursor: pointer;' }; }), hasAnswer: !!ans, q: ans ? pick(Q, st.q) : '', big: ans ? ans.big : '', answer: ans ? ans.text : '' } })];

@@ -4,6 +4,7 @@ import Stripe from 'stripe';
 import { datePaidLateFirstPayment, refreshEnrollmentTotals, recordInvoicePaid, recordChargeFailed } from '@/lib/payments/dueSchedules';
 import { emitPersonBecameCustomer } from '@/lib/persons/outbox';
 import { listIntegrations } from '@/lib/integrations/store';
+import { fillStripeFees } from '@/lib/payments/stripeFees';
 
 export const dynamic = 'force-dynamic';
 // Several Stripe calls per event (receipt invoice); the short default limit
@@ -114,6 +115,8 @@ export async function POST(request: NextRequest) {
 
       case 'payment_intent.succeeded':
         await handlePaymentIntentSucceeded(supabase, event, stripe);
+        // Stripe's fee on it, for the money screens (read-only; never fails the event).
+        await fillStripeFees(supabase, stripe, { intentId: (event.data.object as Stripe.PaymentIntent).id });
         break;
 
       case 'payment_intent.payment_failed':
@@ -129,6 +132,7 @@ export async function POST(request: NextRequest) {
 
       case 'invoice.payment_succeeded':
         await handleInvoicePaymentSucceeded(supabase, event);
+        await fillStripeFees(supabase, stripe, { invoiceId: (event.data.object as Stripe.Invoice).id });
         break;
 
       case 'invoice.payment_failed':
@@ -146,6 +150,7 @@ export async function POST(request: NextRequest) {
 
       case 'invoice.paid':
         await handleInvoicePaid(supabase, event);
+        await fillStripeFees(supabase, stripe, { invoiceId: (event.data.object as Stripe.Invoice).id });
         break;
 
       case 'charge.refunded':
