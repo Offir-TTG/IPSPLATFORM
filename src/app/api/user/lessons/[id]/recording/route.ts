@@ -3,6 +3,7 @@ import { withAuth } from '@/lib/middleware/auth';
 import { createAdminClient } from '@/lib/supabase/server';
 import { loadIntegration } from '@/lib/integrations/store';
 import { createZoomClient } from '@/lib/zoom/client';
+import { mainZoomVideo } from '@/lib/zoom/mainVideo';
 import { loadClientLearning } from '@/lib/portal/clientLearning';
 import { requireCourseAccess } from '@/lib/payments/accessControl';
 import { RECORDINGS_BUCKET } from '@/lib/lms/recordingReady';
@@ -65,8 +66,8 @@ export const GET = withAuth(
     } catch {
       files = [];
     }
-    const videos = files.filter((f) => f?.download_url && String(f.file_type ?? '').toUpperCase() === 'MP4' && f.status !== 'deleted');
-    const video = videos.find((f) => f.recording_type === 'shared_screen_with_speaker_view') ?? videos[0];
+    // The class itself: the longest video, not a few-second false start.
+    const video = mainZoomVideo<any>(files);
     if (!video) return NextResponse.json({ error: 'No recording file' }, { status: 404 });
 
     const { data: integration } = await loadIntegration(lesson.tenant_id, 'zoom', { enabledOnly: true });
@@ -80,14 +81,15 @@ export const GET = withAuth(
       // The saved address can go stale: ask Zoom for the meeting's current files and use the fresh one.
       if (!link && (session?.zoom_meeting_uuid || session?.zoom_meeting_id)) {
         const uuid = session.zoom_meeting_uuid as string | null;
-        const key = uuid ? encodeURIComponent(encodeURIComponent(uuid)) : String(session.zoom_meeting_id);
+        // getRecordings encodes a uuid for the address itself.
+        const key = uuid || String(session.zoom_meeting_id);
         const fresh: any = await zoom.getRecordings(key).catch((e: any) => {
           // 404: Zoom no longer has this meeting's recording (deleted, or in Zoom's trash).
           if (e?.status === 404) gone = true;
           return null;
         });
         const freshVideos = (fresh?.recording_files ?? []).filter((f: any) => f?.download_url && String(f.file_type ?? '').toUpperCase() === 'MP4');
-        const freshVideo = freshVideos.find((f: any) => f.id === video.id) ?? freshVideos.find((f: any) => f.recording_type === video.recording_type) ?? freshVideos[0];
+        const freshVideo = freshVideos.find((f: any) => f.id === video.id) ?? mainZoomVideo<any>(freshVideos);
         if (freshVideo) link = await zoom.getRecordingFileLink(freshVideo.download_url);
       }
       // ?check=1: only says whether it can play, so the page can explain when it can't.

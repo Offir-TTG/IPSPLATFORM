@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { cleanMeetingId, cleanMeetingUuid, findZoomRecording as findRecording, findZoomRecordingNear } from '@/lib/zoom/findRecording';
 import { notifyRecordingReady, RECORDINGS_BUCKET } from '@/lib/lms/recordingReady';
+import { mainZoomVideo } from '@/lib/zoom/mainVideo';
 
 export const dynamic = 'force-dynamic';
 
@@ -87,7 +88,7 @@ export async function POST(request: NextRequest, context: Ctx) {
       return NextResponse.json({ success: false, code: found.error }, { status: found.error === 'pick_session' ? 409 : 404 });
     }
     recordingFiles = found.files;
-    const mp4 = found.files.find((f: any) => String(f.file_type ?? '').toUpperCase() === 'MP4');
+    const mp4 = mainZoomVideo<any>(found.files);
     const sessionPatch = {
       zoom_meeting_uuid: found.rec?.uuid ?? null,
       recording_status: 'ready',

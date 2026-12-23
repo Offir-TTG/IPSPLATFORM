@@ -5,20 +5,13 @@ import { productOpensCourse } from '@/lib/products/courseAccess';
 import { loadCoursePlaces } from '@/lib/portal/coursePlaces';
 import { ALL_FEATURES, loadCourseFeatures } from '@/lib/lms/courseFeatures';
 import { hebrewList, loadPortalInstructors } from '@/lib/lms/courseInstructors.server';
+import { mainZoomVideo } from '@/lib/zoom/mainVideo';
 
 export const dynamic = 'force-dynamic';
 
-/** A Zoom recording's video player address: the MP4 file's play_url (speaker and screen view first). */
+/** A Zoom recording's video player address: the class's MP4 (the longest speaker-and-screen video, not a false start). */
 function zoomPlayUrl(files: unknown, field: 'play_url' | 'download_url' = 'play_url'): string | null {
-  let list: any[] = [];
-  try {
-    list = Array.isArray(files) ? files : typeof files === 'string' ? JSON.parse(files) : [];
-  } catch {
-    return null;
-  }
-  const videos = list.filter((f) => f?.[field] && String(f.file_type ?? '').toUpperCase() === 'MP4' && f.status !== 'deleted');
-  const pick = videos.find((f) => f.recording_type === 'shared_screen_with_speaker_view') ?? videos[0];
-  return pick?.[field] ?? null;
+  return mainZoomVideo<any>(files, field)?.[field] ?? null;
 }
 
 // GET /api/user/courses/[id] - Get course details with modules, lessons, and progress

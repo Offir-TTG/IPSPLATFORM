@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { mainZoomVideo } from '@/lib/zoom/mainVideo';
 
 export const dynamic = 'force-dynamic';
 
@@ -95,9 +96,7 @@ export async function GET(
         ? zoomSession.recording_files 
         : [];
       
-      const videoFile = files.find((f: any) => 
-        f.file_type === 'MP4' || f.recording_type === 'shared_screen_with_speaker_view'
-      );
+      const videoFile = mainZoomVideo<any>(files);
 
       if (videoFile) {
         videoUrl = videoFile.download_url;

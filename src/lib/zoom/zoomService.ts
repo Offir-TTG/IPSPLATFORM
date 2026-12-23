@@ -8,6 +8,7 @@ import { ZoomClient } from './client';
 import { utcToWallTime } from '@/lib/datetime/timezone';
 import { loadIntegration } from '@/lib/integrations/store';
 import { nearestRecording } from './findRecording';
+import { mainZoomVideo } from './mainVideo';
 
 /**
  * Zoom's API has a quirk: when both `start_time` (with `Z` UTC suffix) and
@@ -317,7 +318,7 @@ export class ZoomService {
 
       // Extract recording URLs
       const playUrl = payload.object?.share_url || payload.object?.play_url;
-      const downloadUrl = recordingFiles.find((f: any) => f.file_type === 'MP4')?.download_url;
+      const downloadUrl = mainZoomVideo<any>(recordingFiles)?.download_url;
 
       // Update zoom session with recording info
       const { error: updateError } = await supabase
@@ -452,7 +453,7 @@ export class ZoomService {
 
       const recordingFiles = (recordingsResp as any)?.recording_files || [];
       const playUrl = (recordingsResp as any)?.share_url || (recordingsResp as any)?.play_url || null;
-      const mp4 = recordingFiles.find((f: any) => f.file_type === 'MP4');
+      const mp4 = mainZoomVideo<any>(recordingFiles);
       const downloadUrl = mp4?.download_url || null;
 
       if (!playUrl && !downloadUrl) {
