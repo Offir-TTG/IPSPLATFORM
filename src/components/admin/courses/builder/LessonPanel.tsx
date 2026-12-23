@@ -137,6 +137,8 @@ export function LessonPanel({
     setForm({
       recording_source: manualSource ?? 'meeting',
       recording_meeting_id: manual?.meeting_id ?? '',
+      recording_meeting_uuid: '',
+      recording_must_pick: false,
       recording_link: manual?.url ?? '',
       recording_passcode: manual?.passcode ?? '',
       recording_file: null,
@@ -477,7 +479,7 @@ export function LessonPanel({
                       {t('common.cancel', 'Cancel')}
                     </button>
                   </div>
-                  <RecordingFields form={form} setForm={setForm} t={t} direction={direction} />
+                  <RecordingFields form={form} setForm={setForm} t={t} direction={direction} lessonDate={date || undefined} timeZone={tenantTimezone} />
                   <p className="text-xs text-muted-foreground">
                     {t('admin.courses.builder.rec.savedWithLesson', 'Saved with the lesson’s Save button. It replaces the automatic Zoom recording.')}
                   </p>
@@ -625,7 +627,7 @@ export function LessonPanel({
                   {t('admin.courses.builder.rec.offWithMeeting', 'Turning this on turns off the video meeting integration above.')}
                 </p>
               )}
-              {form.recording_source &&<RecordingFields form={form} setForm={setForm} t={t} direction={direction} />}
+              {form.recording_source &&<RecordingFields form={form} setForm={setForm} t={t} direction={direction} lessonDate={date || undefined} timeZone={tenantTimezone} />}
             </Section>
           )}
 

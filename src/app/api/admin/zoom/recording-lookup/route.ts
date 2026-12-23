@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
-import { cleanMeetingId, findZoomRecording } from '@/lib/zoom/findRecording';
+import { cleanMeetingId, listZoomRecordings } from '@/lib/zoom/findRecording';
 
 export const dynamic = 'force-dynamic';
 
 /**
  * GET /api/admin/zoom/recording-lookup?meeting_id=…
  * The lesson panel's "Find" button: is there a cloud recording for this meeting in
- * the school's Zoom account? Answers its topic, date and length. Saves nothing.
+ * the school's Zoom account? Answers each recorded session's topic, date and length,
+ * so the admin can choose the right session of a recurring meeting. Saves nothing.
  */
 export async function GET(request: NextRequest) {
   const supabase = await createClient();
@@ -21,7 +22,9 @@ export async function GET(request: NextRequest) {
   }
   const meetingId = cleanMeetingId(new URL(request.url).searchParams.get('meeting_id'));
   if (!meetingId) return NextResponse.json({ success: false, code: 'bad_meeting_id' }, { status: 400 });
-  const found = await findZoomRecording(me.tenant_id, meetingId);
+  const found = await listZoomRecordings(me.tenant_id, meetingId);
   if ('error' in found) return NextResponse.json({ success: false, code: found.error }, { status: 404 });
-  return NextResponse.json({ success: true, data: found.summary });
+  // The newest session's details as before, plus every recorded session (several
+  // for a recurring meeting, which keeps one ID for all its sessions).
+  return NextResponse.json({ success: true, data: { ...found.recordings[0], recordings: found.recordings } });
 }

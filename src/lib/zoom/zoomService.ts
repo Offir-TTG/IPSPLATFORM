@@ -7,6 +7,7 @@ import { createAdminClient } from '@/lib/supabase/server';
 import { ZoomClient } from './client';
 import { utcToWallTime } from '@/lib/datetime/timezone';
 import { loadIntegration } from '@/lib/integrations/store';
+import { nearestRecording } from './findRecording';
 
 /**
  * Zoom's API has a quirk: when both `start_time` (with `Z` UTC suffix) and
@@ -300,14 +301,11 @@ export class ZoomService {
         return { success: false, error: 'Missing meeting UUID in webhook payload' };
       }
 
-      // Find zoom session by meeting UUID
-      const { data: zoomSession, error: sessionError } = await supabase
-        .from('zoom_sessions')
-        .select('*')
-        .eq('zoom_meeting_uuid', meetingUuid)
-        .single();
-
-      if (sessionError || !zoomSession) {
+      // The lesson whose session this was: by the session's own uuid, or else, for
+      // a recurring meeting (one ID, a new uuid every session), the lesson on that
+      // meeting held closest to this session's start.
+      const zoomSession = await findSessionForRecording(supabase, payload.object);
+      if (!zoomSession) {
         console.error('Zoom session not found for meeting UUID:', meetingUuid);
         return { success: false, error: 'Zoom session not found' };
       }
@@ -325,6 +323,7 @@ export class ZoomService {
       const { error: updateError } = await supabase
         .from('zoom_sessions')
         .update({
+          zoom_meeting_uuid: meetingUuid,
           recording_status: 'ready',
           recording_files: recordingFiles,
           recording_play_url: playUrl,
@@ -385,7 +384,7 @@ export class ZoomService {
       // numeric meeting_id we need to query Zoom's API.
       const { data: zoomSession, error: sessionError } = await supabase
         .from('zoom_sessions')
-        .select('id, lesson_id, zoom_meeting_id')
+        .select('id, lesson_id, zoom_meeting_id, scheduled_start')
         .eq('lesson_id', lessonId)
         .single();
 
@@ -404,9 +403,21 @@ export class ZoomService {
 
       // Ask Zoom for the recordings on this meeting.
       const zoomClient = await this.getZoomClient();
+      // A recurring meeting keeps one ID for every session, and Zoom answers that ID
+      // with its latest session: ask for the session held on this lesson's date.
+      let recordingTarget: string = meetingId;
+      const pastSessions = await zoomClient.listPastInstances(meetingId);
+      if (pastSessions.length > 1) {
+        const { data: lessonRow } = await supabase.from('lessons').select('start_time').eq('id', lessonId).maybeSingle();
+        const near = nearestRecording(pastSessions, (zoomSession as any).scheduled_start ?? lessonRow?.start_time ?? null);
+        if (!near) {
+          return { success: false, error: 'No session of this meeting was held near the lesson date', errorCode: 'no_recording' };
+        }
+        recordingTarget = near.uuid;
+      }
       let recordingsResp;
       try {
-        recordingsResp = await zoomClient.getRecordings(meetingId);
+        recordingsResp = await zoomClient.getRecordings(recordingTarget);
       } catch (apiError: any) {
         // Detect "no recording exists" via Zoom's own signals so we can
         // surface a localized message instead of the raw English error.
@@ -467,6 +478,7 @@ export class ZoomService {
       const { error: updateError } = await supabase
         .from('zoom_sessions')
         .update({
+          ...((recordingsResp as any)?.uuid ? { zoom_meeting_uuid: (recordingsResp as any).uuid } : {}),
           recording_status: 'ready',
           recording_files: recordingFiles,
           recording_play_url: playUrl,
@@ -817,4 +829,34 @@ export class ZoomService {
 async function hasManualRecording(supabase: any, lessonId: string): Promise<boolean> {
   const { data, error } = await supabase.from('lessons').select('recording_source').eq('id', lessonId).maybeSingle();
   return !error && !!data?.recording_source;
+}
+
+/**
+ * The lesson session a finished Zoom recording belongs to. First by the session's own
+ * uuid. A recurring meeting keeps one meeting ID and gets a new uuid every session,
+ * so otherwise: of the lessons on that meeting ID, the one held closest to the
+ * recording's start (within 36 hours), by the session's or the lesson's start time.
+ */
+async function findSessionForRecording(supabase: any, object: any): Promise<any | null> {
+  const uuid = object?.uuid;
+  if (uuid) {
+    const { data } = await supabase.from('zoom_sessions').select('*').eq('zoom_meeting_uuid', uuid).limit(1);
+    if (data?.[0]) return data[0];
+  }
+  if (object?.id == null) return null;
+  const { data: sessions } = await supabase
+    .from('zoom_sessions')
+    .select('*')
+    .eq('zoom_meeting_id', String(object.id))
+    .not('lesson_id', 'is', null);
+  if (!sessions?.length) return null;
+  const { data: lessons } = await supabase
+    .from('lessons')
+    .select('id, start_time')
+    .in('id', sessions.map((s: any) => s.lesson_id));
+  const lessonStart = new Map<string, string | null>((lessons ?? []).map((l: any) => [l.id, l.start_time ?? null]));
+  const timed: { session: any; start_time: string | null }[] = sessions.map((s: any) => ({ session: s, start_time: (s.scheduled_start ?? lessonStart.get(s.lesson_id) ?? null) as string | null }));
+  // A single lesson with no known time keeps the old behaviour: it's that lesson.
+  if (timed.length === 1 && (!timed[0].start_time || !object?.start_time)) return timed[0].session;
+  return nearestRecording(timed, object?.start_time)?.session ?? null;
 }

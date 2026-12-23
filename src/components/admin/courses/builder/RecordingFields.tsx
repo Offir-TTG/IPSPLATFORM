@@ -13,6 +13,10 @@ export interface RecordingFormState {
   /** '' = nothing added by hand in this edit. */
   recording_source: '' | RecordingSource;
   recording_meeting_id: string;
+  /** The chosen session of a recurring meeting ('' = none chosen; the server then takes the lesson's date). */
+  recording_meeting_uuid: string;
+  /** Find showed several recorded sessions: one must be chosen. */
+  recording_must_pick: boolean;
   recording_link: string;
   recording_passcode: string;
   recording_file: File | null;
@@ -26,6 +30,8 @@ export interface RecordingFormState {
 export const RECORDING_FORM_DEFAULTS: RecordingFormState = {
   recording_source: '',
   recording_meeting_id: '',
+  recording_meeting_uuid: '',
+  recording_must_pick: false,
   recording_link: '',
   recording_passcode: '',
   recording_file: null,
@@ -43,6 +49,7 @@ export function recordingProblem(form: RecordingFormState, t: Translate): string
     const digits = form.recording_meeting_id.replace(/\D/g, '');
     if (!digits) return t('admin.courses.builder.rec.needMeetingId', 'Type the Zoom meeting ID.');
     if (digits.length < 9 || digits.length > 12) return t('admin.courses.builder.rec.badMeetingId', 'A Zoom meeting ID has 9 to 12 digits.');
+    if (form.recording_must_pick && !form.recording_meeting_uuid) return t('admin.courses.builder.rec.pickSession', 'Choose which session this lesson’s recording is.');
   }
   if (form.recording_source === 'file') {
     if (!form.recording_file) return t('admin.courses.builder.rec.needFile', 'Choose the recording file.');
@@ -61,7 +68,18 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
-type Found = { topic: string | null; start_time: string | null; duration: number | null; videos: number };
+type Session = { uuid: string | null; topic: string | null; start_time: string | null; duration: number | null; videos: number };
+type Found = Session & { recordings?: Session[] };
+
+/** "2026-03-10": the day a session was held, in the school's time zone. */
+function dayIn(iso: string | null, timeZone?: string): string {
+  if (!iso) return '';
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
 
 /**
  * Three ways to add a recording by hand: find it in Zoom by meeting ID (plays in
@@ -74,11 +92,17 @@ export function RecordingFields({
   setForm,
   t,
   direction,
+  lessonDate,
+  timeZone,
 }: {
   form: RecordingFormState;
   setForm: (patch: Partial<RecordingFormState>) => void;
   t: Translate;
   direction: 'ltr' | 'rtl';
+  /** The lesson's day ("2026-03-10"): the session held that day is chosen for you. */
+  lessonDate?: string;
+  /** The school's time zone, for the day each session was held. */
+  timeZone?: string;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [looking, setLooking] = useState(false);
@@ -105,8 +129,19 @@ export function RecordingFields({
     try {
       const res = await fetch(`/api/admin/zoom/recording-lookup?meeting_id=${digits}`);
       const json = await res.json().catch(() => ({}));
-      if (json.success) setFound(json.data);
-      else
+      if (json.success) {
+        const data: Found = json.data;
+        setFound(data);
+        const sessions = data.recordings ?? [];
+        if (sessions.length > 1) {
+          // A recurring meeting: one ID, several recorded sessions. The one held on
+          // the lesson's day is chosen for you; otherwise the admin chooses.
+          const sameDay = lessonDate ? sessions.filter((s) => dayIn(s.start_time, timeZone) === lessonDate) : [];
+          setForm({ recording_must_pick: true, recording_meeting_uuid: sameDay.length === 1 ? sameDay[0].uuid ?? '' : '' });
+        } else {
+          setForm({ recording_must_pick: false, recording_meeting_uuid: sessions[0]?.uuid ?? data.uuid ?? '' });
+        }
+      } else
         setLookupError(
           json.code === 'not_found'
             ? t('admin.courses.builder.rec.notFound', "Zoom has no cloud recording for this meeting. Check the ID, or that it was recorded to the cloud in the school's Zoom account.")
@@ -157,7 +192,7 @@ export function RecordingFields({
               inputMode="numeric"
               value={form.recording_meeting_id}
               onChange={(e) => {
-                setForm({ recording_meeting_id: e.target.value });
+                setForm({ recording_meeting_id: e.target.value, recording_meeting_uuid: '', recording_must_pick: false });
                 setFound(null);
                 setLookupError(null);
               }}
@@ -175,7 +210,46 @@ export function RecordingFields({
               {t('admin.courses.builder.rec.find', 'Find')}
             </button>
           </div>
-          {found && (
+          {found && (found.recordings?.length ?? 0) > 1 && (
+            <div className="space-y-1.5 rounded-lg border border-border p-2.5" role="radiogroup" aria-label={t('admin.courses.builder.rec.whichSession', 'Which session?')}>
+              <p className="text-[13px] font-semibold">
+                {t('admin.courses.builder.rec.manySessions', 'This is a recurring meeting with {count} recorded sessions. Choose this lesson’s session:').replace(
+                  '{count}',
+                  String(found.recordings!.length),
+                )}
+              </p>
+              <div className="max-h-56 space-y-1 overflow-y-auto">
+                {found.recordings!.map((s) => {
+                  const on = !!s.uuid && form.recording_meeting_uuid === s.uuid;
+                  const sameDay = !!lessonDate && dayIn(s.start_time, timeZone) === lessonDate;
+                  return (
+                    <label
+                      key={s.uuid ?? s.start_time ?? ''}
+                      className={`flex min-h-[40px] cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] ${on ? 'bg-primary/10 ring-1 ring-primary' : 'hover:bg-muted'}`}
+                    >
+                      <input
+                        type="radio"
+                        name="rec-session"
+                        checked={on}
+                        onChange={() => setForm({ recording_meeting_uuid: s.uuid ?? '' })}
+                        className="h-4 w-4 accent-[hsl(var(--primary))]"
+                      />
+                      <span className="flex-1">
+                        {s.start_time ? new Date(s.start_time).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }) : '—'}
+                        {s.duration ? ` · ${s.duration} ${t('admin.courses.builder.rec.minutes', 'min')}` : ''}
+                      </span>
+                      {sameDay && (
+                        <span className="rounded-full bg-green-100 px-2 py-0.5 text-[11.5px] font-semibold text-green-800 dark:bg-green-950/50 dark:text-green-200">
+                          {t('admin.courses.builder.rec.lessonDay', 'Lesson date')}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {found && (found.recordings?.length ?? 0) <= 1 && (
             <p className="flex items-start gap-1.5 rounded-lg bg-green-50 px-3 py-2 text-[13px] text-green-900 dark:bg-green-950/40 dark:text-green-200">
               <CheckCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <span>

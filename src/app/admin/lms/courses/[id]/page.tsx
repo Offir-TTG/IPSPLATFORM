@@ -920,7 +920,9 @@ export default function CourseBuilderPage() {
           ? t('admin.courses.builder.rec.noVideo', 'Zoom has this meeting, but no video file yet. Try again later.')
           : code === 'zoom_not_connected'
             ? t('admin.courses.builder.rec.zoomOff', 'Zoom is not connected. Connect it in Settings › Integrations.')
-            : undefined;
+            : code === 'pick_session'
+              ? t('admin.courses.builder.rec.pickSessionShort', 'This meeting has several recorded sessions and none on the lesson date. Open the lesson, press Find and choose the session.')
+              : undefined;
     try {
       if (f.recording_remove) {
         const res = await fetch(`/api/admin/lessons/${lessonId}/recording`, { method: 'DELETE' });
@@ -943,7 +945,7 @@ export default function CourseBuilderPage() {
         if (upErr) return failed(upErr.message);
         payload = { source: 'file', path: prepJson.data.path };
       } else if (f.recording_source === 'meeting') {
-        payload = { source: 'meeting', meeting_id: f.recording_meeting_id };
+        payload = { source: 'meeting', meeting_id: f.recording_meeting_id, meeting_uuid: f.recording_meeting_uuid || undefined };
       } else {
         payload = { source: 'link', url: f.recording_link.trim(), passcode: f.recording_passcode.trim() };
       }

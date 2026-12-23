@@ -64,6 +64,17 @@ interface ZoomRecordingResponse {
   recording_files: ZoomRecording[];
 }
 
+/**
+ * A meeting ID or one session's uuid, ready for a Zoom API path. Zoom asks for a
+ * uuid that starts with "/" or holds "//" to be encoded twice.
+ */
+export function zoomMeetingPath(idOrUuid: string): string {
+  const v = String(idOrUuid);
+  if (/^\d+$/.test(v)) return v;
+  const once = encodeURIComponent(v);
+  return v.startsWith('/') || v.includes('//') ? encodeURIComponent(once) : once;
+}
+
 interface ZoomCredentials {
   account_id: string;
   client_id: string;
@@ -345,10 +356,12 @@ export class ZoomClient {
    */
   async getRecordings(meetingId: string): Promise<ZoomRecordingResponse> {
     try {
-      const response = await this.api.get(`/meetings/${meetingId}/recordings`);
+      const response = await this.api.get(`/meetings/${zoomMeetingPath(meetingId)}/recordings`);
       return response.data;
     } catch (error) {
-      console.error('Failed to get Zoom recordings:', error);
+      // A short line, not the whole request: listing a recurring meeting asks for every
+      // session, and sessions without a recording answer 404.
+      console.warn('[Zoom] recordings refused:', axios.isAxiosError(error) ? `${error.response?.status} ${error.response?.data?.code ?? ''}` : error);
       if (axios.isAxiosError(error)) {
         const errorMsg = error.response?.data?.message || error.message;
         const enriched: Error & { status?: number; zoomCode?: number } =
@@ -358,6 +371,22 @@ export class ZoomClient {
         throw enriched;
       }
       throw new Error('Failed to get Zoom recordings');
+    }
+  }
+
+  /**
+   * The sessions a meeting has already had: a recurring meeting keeps one meeting
+   * ID, and Zoom gives each session its own uuid. Newest first. Empty when Zoom
+   * has none (or the meeting is too old for Zoom to list).
+   */
+  async listPastInstances(meetingId: string): Promise<{ uuid: string; start_time: string }[]> {
+    try {
+      const response = await this.api.get(`/past_meetings/${zoomMeetingPath(meetingId)}/instances`);
+      const list: { uuid: string; start_time: string }[] = (response.data?.meetings ?? []).filter((m: any) => m?.uuid);
+      return list.sort((a, b) => String(b.start_time).localeCompare(String(a.start_time)));
+    } catch (error) {
+      if (axios.isAxiosError(error)) console.warn('[Zoom] past instances refused:', error.response?.status, error.response?.data?.code);
+      return [];
     }
   }
 

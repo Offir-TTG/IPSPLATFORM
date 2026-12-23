@@ -262,12 +262,16 @@ async function handleRecordingCompleted(payload: any) {
 
   // Get Zoom session to find tenant_id. Webhook context = no user auth,
   // so use the service-role client to bypass RLS.
+  // A recurring meeting keeps one ID for every session, so several lessons can
+  // share it: any of them gives the school; processRecordingWebhook picks the lesson.
   const supabase = createAdminClient();
-  const { data: zoomSession } = await supabase
+  const { data: sessions } = await supabase
     .from('zoom_sessions')
     .select('lesson_id')
-    .eq('zoom_meeting_id', payload.object.id)
-    .single();
+    .eq('zoom_meeting_id', String(payload.object.id))
+    .not('lesson_id', 'is', null)
+    .limit(1);
+  const zoomSession = sessions?.[0];
 
   if (!zoomSession?.lesson_id) {
     console.error('[Zoom] No lesson found for meeting:', payload.object.id);

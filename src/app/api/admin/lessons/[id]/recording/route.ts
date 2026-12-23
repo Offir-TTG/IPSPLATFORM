@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
-import { cleanMeetingId, findZoomRecording as findRecording } from '@/lib/zoom/findRecording';
+import { cleanMeetingId, cleanMeetingUuid, findZoomRecording as findRecording, findZoomRecordingNear } from '@/lib/zoom/findRecording';
 import { notifyRecordingReady, RECORDINGS_BUCKET } from '@/lib/lms/recordingReady';
 
 export const dynamic = 'force-dynamic';
@@ -11,7 +11,7 @@ type Ctx = { params: Promise<{ id: string }> | { id: string } };
  * A lesson's recording added by hand, from the lesson panel:
  *   GET    → what the lesson has now ({ source, url, passcode, file_name, meeting_id }).
  *            The "Find" button uses /api/admin/zoom/recording-lookup.
- *   POST   → saves one of { source: 'meeting', meeting_id } | { source: 'file', path } |
+ *   POST   → saves one of { source: 'meeting', meeting_id, meeting_uuid? } | { source: 'file', path } |
  *            { source: 'link', url, passcode }, plus `notify` to tell enrolled clients.
  *   DELETE → removes it; the lesson goes back to its automatic Zoom recording, if any.
  * Admins only. A hand-added recording is never replaced by the automatic one.
@@ -28,7 +28,7 @@ async function authorize(context: Ctx) {
     return { error: NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 }) };
   }
   const admin = createAdminClient();
-  const { data: lesson } = await admin.from('lessons').select('id, tenant_id, title').eq('id', id).maybeSingle();
+  const { data: lesson } = await admin.from('lessons').select('id, tenant_id, title, start_time').eq('id', id).maybeSingle();
   if (!lesson) return { error: NextResponse.json({ success: false, error: 'Lesson not found' }, { status: 404 }) };
   return { admin, lesson };
 }
@@ -77,8 +77,15 @@ export async function POST(request: NextRequest, context: Ctx) {
   if (source === 'meeting') {
     meetingId = cleanMeetingId(body.meeting_id);
     if (!meetingId) return NextResponse.json({ success: false, code: 'bad_meeting_id' }, { status: 400 });
-    const found = await findRecording(lesson.tenant_id, meetingId);
-    if ('error' in found) return NextResponse.json({ success: false, code: found.error }, { status: 404 });
+    // The session the admin chose; otherwise the one held on the lesson's date (a
+    // recurring meeting keeps one ID for all its sessions).
+    const uuid = cleanMeetingUuid(body.meeting_uuid);
+    const found = uuid
+      ? await findRecording(lesson.tenant_id, meetingId, uuid)
+      : await findZoomRecordingNear(lesson.tenant_id, meetingId, (lesson as any).start_time);
+    if ('error' in found) {
+      return NextResponse.json({ success: false, code: found.error }, { status: found.error === 'pick_session' ? 409 : 404 });
+    }
     recordingFiles = found.files;
     const mp4 = found.files.find((f: any) => String(f.file_type ?? '').toUpperCase() === 'MP4');
     const sessionPatch = {
