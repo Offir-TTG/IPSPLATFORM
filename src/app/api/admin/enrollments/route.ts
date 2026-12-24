@@ -60,6 +60,8 @@ export async function GET(request: NextRequest) {
         wizard_profile_data,
         invitation_sent_at,
         payment_metadata,
+        signature_status,
+        stripe_setup_intent_id,
         user:users!enrollments_user_id_fkey (
           id,
           first_name,
@@ -75,6 +77,7 @@ export async function GET(request: NextRequest) {
           alternative_payment_plan_ids,
           default_payment_plan_id,
           crm_tag_slugs,
+          requires_signature,
           program:programs!products_program_id_fkey (
             id,
             name
@@ -86,7 +89,8 @@ export async function GET(request: NextRequest) {
         ),
         payment_plan:payment_plans!enrollments_payment_plan_id_fkey (
           id,
-          plan_name
+          plan_name,
+          plan_type
         )
       `)
       .order('enrolled_at', { ascending: false });
@@ -234,6 +238,7 @@ export async function GET(request: NextRequest) {
         created_at: enrollment.created_at || enrollment.enrolled_at,
         expires_at: enrollment.expires_at || null,
         invitation_sent_at: enrollment.invitation_sent_at || null,
+        wizard_steps: wizardSteps(enrollment),
         // The client cancelled it themselves in the portal ("Cancelled by client").
         cancelled_by_client: enrollment.status === 'cancelled' && !!enrollment.payment_metadata?.cancelled_by_client,
         cancellation_reason: enrollment.status === 'cancelled' ? enrollment.payment_metadata?.cancellation_reason || null : null,
@@ -744,4 +749,33 @@ export async function POST(request: NextRequest) {
       { status: 500 }
     );
   }
+}
+
+/**
+ * The enrollment wizard's steps and which are done, worked out the way the
+ * wizard itself decides its next step (EnrollmentWizard determineStep), so
+ * the drawer can say where a waiting parent stopped.
+ */
+function wizardSteps(e: any): { key: 'details' | 'contract' | 'payment' | 'account'; done: boolean }[] {
+  let profile: any = e.wizard_profile_data || {};
+  if (typeof profile === 'string') {
+    try {
+      profile = JSON.parse(profile);
+    } catch {
+      profile = {};
+    }
+  }
+  const hasUser = !!e.user?.id;
+  const steps: { key: 'details' | 'contract' | 'payment' | 'account'; done: boolean }[] = [
+    { key: 'details', done: hasUser || ['first_name', 'last_name', 'email', 'phone', 'address'].every((f) => !!profile[f]) },
+  ];
+  if (e.product?.requires_signature) steps.push({ key: 'contract', done: e.signature_status === 'completed' });
+  const total = Number(e.total_amount || 0);
+  if (e.product?.payment_model !== 'free' && total > 0) {
+    // Pay as you go: the step only saves a card.
+    const perSession = e.product?.payment_model === 'per_session' || e.payment_plan?.plan_type === 'per_session';
+    steps.push({ key: 'payment', done: perSession ? !!e.stripe_setup_intent_id : Number(e.paid_amount || 0) >= total });
+  }
+  steps.push({ key: 'account', done: hasUser });
+  return steps;
 }

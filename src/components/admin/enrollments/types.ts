@@ -26,6 +26,8 @@ export interface Enrollment {
   created_at: string;
   expires_at?: string | null;
   invitation_sent_at?: string | null;
+  /** The enrollment wizard's steps for this enrollment, in order, and which are done. */
+  wizard_steps?: { key: 'details' | 'contract' | 'payment' | 'account'; done: boolean }[];
   /** Cancelled by the client in the portal, not by the team. */
   cancelled_by_client?: boolean;
   cancellation_reason?: string | null;

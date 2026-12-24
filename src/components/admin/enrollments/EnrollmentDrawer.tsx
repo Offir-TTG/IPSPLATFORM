@@ -136,7 +136,21 @@ export function EnrollmentDrawer({
   };
 
   // What to do next, in plain words.
-  let next: { tone: 'amber' | 'red' | 'violet' | 'grey'; title: string; text: string } | null = null;
+  // The enrollment wizard's steps, by name.
+  const stepName = (key: string) =>
+    ({
+      details: t('admin.enrollments.step.details', 'Personal details'),
+      contract: t('admin.enrollments.step.contract', 'Signing the contract'),
+      payment: t('admin.enrollments.step.payment', 'Payment'),
+      account: t('admin.enrollments.step.account', 'Creating a password for the portal'),
+    })[key] ?? key;
+
+  let next: {
+    tone: 'amber' | 'red' | 'violet' | 'grey';
+    title: string;
+    text: string;
+    steps?: Enrollment['wizard_steps'];
+  } | null = null;
   if (e.status === 'draft')
     next = {
       tone: 'amber',
@@ -153,14 +167,19 @@ export function EnrollmentDrawer({
         : t('admin.enrollments.next.overdue', 'Payment overdue'),
       text: t('admin.enrollments.drawer.nextOverdueText', 'If it was paid by transfer or cash, record it next to the payment below.'),
     };
-  else if (e.status === 'pending')
+  else if (e.status === 'pending') {
+    const stuck = e.wizard_steps?.find((s) => !s.done);
     next = {
       tone: 'amber',
-      title: t('admin.enrollments.next.waiting', 'Waiting for the parent'),
+      title: stuck
+        ? t('admin.enrollments.drawer.stoppedAt', 'Waiting for the parent: {step}').replace('{step}', stepName(stuck.key))
+        : t('admin.enrollments.next.waiting', 'Waiting for the parent'),
       text: e.invitation_sent_at
         ? t('admin.enrollments.drawer.nextPendingSent', 'The link was sent {when}. You can send it again if it was missed.').replace('{when}', f.daysAgo(e.invitation_sent_at))
         : t('admin.enrollments.drawer.nextPendingText', 'The parent hasn\'t completed the enrollment yet.'),
+      steps: e.wizard_steps,
     };
+  }
   else if (e.status === 'suspended')
     next = { tone: 'violet', title: t('admin.enrollments.next.suspended', 'Enrollment paused'), text: t('admin.enrollments.drawer.nextSuspendedText', 'Access is paused until the payments are settled.') };
 
@@ -305,6 +324,36 @@ export function EnrollmentDrawer({
               <div className="min-w-0">
                 <p className="m-0 font-bold">{next.title}</p>
                 <p className="m-0 mt-0.5 text-sm opacity-90">{next.text}</p>
+                {next.steps && next.steps.length > 0 && (
+                  <ol className="m-0 mt-2.5 list-none space-y-1.5 p-0 text-sm" aria-label={t('admin.enrollments.drawer.steps', 'Enrollment steps')}>
+                    {next.steps.map((s, i) => {
+                      const current = !s.done && next!.steps!.findIndex((x) => !x.done) === i;
+                      return (
+                        <li key={s.key} className={`flex items-center gap-2 ${s.done ? 'opacity-80' : current ? 'font-bold' : 'opacity-70'}`}>
+                          {s.done ? (
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-green-600" aria-hidden />
+                          ) : current ? (
+                            <Clock className="h-4 w-4 shrink-0" aria-hidden />
+                          ) : (
+                            <span className="grid h-4 w-4 shrink-0 place-items-center" aria-hidden>
+                              <span className="h-2 w-2 rounded-full border border-current" />
+                            </span>
+                          )}
+                          <span>
+                            {stepName(s.key)}
+                            {!current && (
+                              <span className="sr-only">
+                                {' · '}
+                                {s.done ? t('admin.enrollments.step.done', 'Done') : t('admin.enrollments.step.notYet', 'Not yet')}
+                              </span>
+                            )}
+                          </span>
+                          {current && <span className="ms-auto text-xs font-semibold">{t('admin.enrollments.step.current', 'Stopped here')}</span>}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
               </div>
             </div>
           )}
