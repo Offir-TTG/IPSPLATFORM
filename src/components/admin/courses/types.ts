@@ -84,7 +84,8 @@ export async function loadCourseOptions(): Promise<{ programs: Option[]; instruc
       .then((r) => r.json())
       .then((res) => (res.success ? (res.data || []).map((p: any) => ({ id: p.id, label: p.name })) : []))
       .catch(() => []),
-    fetch('/api/admin/tenant/users?limit=1000&role=instructor')
+    // Admins teach too (a manager can also be a lecturer), so they're offered as well.
+    fetch('/api/admin/tenant/users?limit=1000&role=instructor,admin,owner')
       .then((r) => r.json())
       .then((res) =>
         res.success && Array.isArray(res.data?.users)

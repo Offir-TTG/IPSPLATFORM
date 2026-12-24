@@ -69,7 +69,10 @@ export async function GET(request: NextRequest) {
         .from('tenant_users')
         .select('*', { count: 'exact' })
         .eq('tenant_id', tenant.id);
-      if (roleFilter) query = isClientRole(roleFilter) ? query.in('role', [...CLIENT_ROLES]) : query.eq('role', roleFilter);
+      // One role, or several separated by commas (e.g. "instructor,admin").
+      const roles = roleFilter ? roleFilter.split(',').map((r) => r.trim()).filter(Boolean) : [];
+      if (roles.length === 1) query = isClientRole(roles[0]) ? query.in('role', [...CLIENT_ROLES]) : query.eq('role', roles[0]);
+      else if (roles.length > 1) query = query.in('role', roles.flatMap((r) => (isClientRole(r) ? [...CLIENT_ROLES] : [r])));
       if (withStatus && statusValue) query = query.eq('status', statusValue);
       const ascending = sortOrder === 'asc';
       return sortBy === 'role' ? query.order('role', { ascending }) : query.order('joined_at', { ascending });
