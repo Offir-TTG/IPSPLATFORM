@@ -79,7 +79,10 @@ export const GET = withAuth(
       let link = await zoom.getRecordingFileLink(video.download_url);
       let gone = false;
       // The saved address can go stale: ask Zoom for the meeting's current files and use the fresh one.
-      if (!link && (session?.zoom_meeting_uuid || session?.zoom_meeting_id)) {
+      // A session of a shared recurring meeting not matched to Zoom's session
+      // uuid yet ("occ:…") is skipped: the meeting ID alone would bring
+      // another session's files.
+      if (!link && !String(session?.zoom_meeting_uuid ?? '').startsWith('occ:') && (session?.zoom_meeting_uuid || session?.zoom_meeting_id)) {
         const uuid = session.zoom_meeting_uuid as string | null;
         // getRecordings encodes a uuid for the address itself.
         const key = uuid || String(session.zoom_meeting_id);

@@ -527,7 +527,7 @@ export const lessonService = {
   /**
    * Delete a lesson
    */
-  async deleteLesson(id: string): Promise<ApiResponse<void>> {
+  async deleteLesson(id: string, opts: { keepMeeting?: boolean } = {}): Promise<ApiResponse<void>> {
     try {
       console.log('[lessonService.deleteLesson] Starting delete for:', id);
       const supabase = createAdminClient();
@@ -553,7 +553,7 @@ export const lessonService = {
       console.log('[lessonService.deleteLesson] Checking for zoom_sessions...');
       const { data: sessions, error: sessionFetchError } = await supabase
         .from('zoom_sessions')
-        .select('zoom_meeting_id, daily_room_name, platform')
+        .select('zoom_meeting_id, zoom_meeting_uuid, daily_room_name, platform')
         .eq('lesson_id', id);
 
       if (sessionFetchError) {
@@ -564,7 +564,8 @@ export const lessonService = {
       let zoomDeletedCount = 0;
       let zoomFailedCount = 0;
       if (sessions && sessions.length > 0) {
-        const zoomSessions = sessions.filter(s => s.platform === 'zoom' && s.zoom_meeting_id);
+        // keepMeeting: the admin chose to leave the Zoom meeting in Zoom.
+        const zoomSessions = opts.keepMeeting ? [] : sessions.filter(s => s.platform === 'zoom' && s.zoom_meeting_id);
         if (zoomSessions.length > 0) {
           console.log('[lessonService.deleteLesson] Found', zoomSessions.length, 'Zoom meetings to delete');
           try {
@@ -575,7 +576,20 @@ export const lessonService = {
             for (const session of zoomSessions) {
               try {
                 console.log('[lessonService.deleteLesson] Deleting Zoom meeting:', session.zoom_meeting_id);
-                await zoomClient.deleteMeeting(session.zoom_meeting_id);
+                // One session of a shared recurring meeting: only that session
+                // goes. Once held (its id replaced by Zoom's session uuid), the
+                // meeting stays while other lessons still use it.
+                const { occurrenceIdOf } = await import('@/lib/zoom/zoomService');
+                const occurrenceId = occurrenceIdOf(session.zoom_meeting_uuid);
+                if (!occurrenceId) {
+                  const { count } = await supabase
+                    .from('zoom_sessions')
+                    .select('id', { count: 'exact', head: true })
+                    .eq('zoom_meeting_id', session.zoom_meeting_id)
+                    .neq('lesson_id', id);
+                  if ((count ?? 0) > 0) continue;
+                }
+                await zoomClient.deleteMeeting(session.zoom_meeting_id, occurrenceId ?? undefined);
                 console.log('[lessonService.deleteLesson] Successfully deleted Zoom meeting:', session.zoom_meeting_id);
                 zoomDeletedCount++;
               } catch (zoomDeleteError) {

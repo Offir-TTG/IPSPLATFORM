@@ -2,6 +2,7 @@
 
 export const dynamic = 'force-dynamic';
 
+import { fillNameCodes } from '@/lib/lms/nameCodes';
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
@@ -67,7 +68,7 @@ import { RECORDING_FORM_DEFAULTS, recordingProblem } from '@/components/admin/co
 import { supabase as browserSupabase } from '@/lib/supabase/client';
 import { ModuleDeleteDialog } from '@/components/admin/courses/builder/ModuleDeleteDialog';
 import { AddModulesDialog, fillPattern } from '@/components/admin/courses/builder/AddModulesDialog';
-import { SeriesWizard } from '@/components/admin/courses/builder/SeriesWizard';
+import { SeriesWizard, seriesDays } from '@/components/admin/courses/builder/SeriesWizard';
 import { lengthText, type BuilderLesson, type BuilderModule } from '@/components/admin/courses/builder/types';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { InlineConfirm, SidePanel, panelSecondary } from '@/components/admin/courses/builder/SidePanel';
@@ -251,6 +252,7 @@ export default function CourseBuilderPage() {
   const [showLessonContentDialog, setShowLessonContentDialog] = useState(false);
   const [moduleDeleteTarget, setModuleDeleteTarget] = useState<{ id: string; title: string; prevId: string | null } | null>(null);
   const [lessonToDelete, setLessonToDelete] = useState<{ lessonId: string; moduleId: string } | null>(null);
+  const [deleteZoomToo, setDeleteZoomToo] = useState(true);
   const [selectedLessonForContent, setSelectedLessonForContent] = useState<{ lessonId: string; lessonTitle: string } | null>(null);
 
   // Message states
@@ -309,7 +311,7 @@ export default function CourseBuilderPage() {
     // Lesson series settings
     series_name: '', // e.g., "Introduction to Parenting"
     count: '5',
-    titlePattern: 'Session {n}', // Pattern for lesson titles
+    titlePattern: 'שיעור {n}', // Pattern for lesson titles
 
     // Schedule settings
     is_recurring: true, // Weekly recurring or one-time bulk
@@ -321,6 +323,8 @@ export default function CourseBuilderPage() {
 
     // For weekly: which days of the week
     weekly_days: [0], // 0=Sunday, 1=Monday, etc. Default to Sunday
+    skipped_days: [] as string[],
+    time_overrides: {} as Record<string, string>,
 
     // End condition
     end_type: 'count', // 'count' or 'date'
@@ -333,7 +337,7 @@ export default function CourseBuilderPage() {
 
     // Zoom settings
     create_zoom: true,
-    zoom_topic_pattern: '{series_name} - Session {n}', // Pattern for Zoom meeting names
+    zoom_topic_pattern: '{series_name} - שיעור {n}', // Pattern for Zoom meeting names
     zoom_agenda: '',
     zoom_recurring: true, // Create as Zoom recurring meeting
 
@@ -419,59 +423,17 @@ export default function CourseBuilderPage() {
     setFormValue(currentValue + (currentValue && !currentValue.endsWith(' ') ? ' ' : '') + token);
   };
 
-  // Helper function to replace tokens in a pattern
-  const replaceTokens = (pattern: string, lessonNumber: number, lessonDate: Date | null) => {
-    let result = pattern;
-
-    // Replace {n} with lesson number
-    result = result.replace(/\{n\}/g, lessonNumber.toString());
-
-    // Replace {series_name} with course name
-    result = result.replace(/\{series_name\}/g, course?.title || '');
-    result = result.replace(/\{course_name\}/g, course?.title || '');
-
-    if (lessonDate) {
-      // Format date tokens
-      const year = lessonDate.getFullYear();
-      const month = String(lessonDate.getMonth() + 1).padStart(2, '0');
-      const day = String(lessonDate.getDate()).padStart(2, '0');
-      const hours = String(lessonDate.getHours()).padStart(2, '0');
-      const minutes = String(lessonDate.getMinutes()).padStart(2, '0');
-
-      // {date} - YYYY-MM-DD
-      result = result.replace(/\{date\}/g, `${year}-${month}-${day}`);
-
-      // {date_short} - DD/MM
-      result = result.replace(/\{date_short\}/g, `${day}/${month}`);
-
-      // {dd} / {mm} - day and month numbers
-      result = result.replace(/\{dd\}/g, day);
-      result = result.replace(/\{mm\}/g, month);
-
-      // {date_long} - Full date with day name
-      const tokenLocale = isRtl ? 'he-IL' : 'en-US';
-      const dayName = lessonDate.toLocaleDateString(tokenLocale, { weekday: 'long' });
-      const monthName = lessonDate.toLocaleDateString(tokenLocale, { month: 'long' });
-      result = result.replace(/\{date_long\}/g, lessonDate.toLocaleDateString(tokenLocale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }));
-
-      // {time} - HH:MM
-      result = result.replace(/\{time\}/g, `${hours}:${minutes}`);
-
-      // {time_12h} - 12-hour format
-      result = result.replace(/\{time_12h\}/g, lessonDate.toLocaleTimeString(tokenLocale, { hour: 'numeric', minute: '2-digit', hour12: true }));
-
-      // {day} - Day of week
-      result = result.replace(/\{day\}/g, dayName);
-
-      // {month} - Month name
-      result = result.replace(/\{month\}/g, monthName);
-
-      // {year} - Year
-      result = result.replace(/\{year\}/g, year.toString());
-    }
-
-    return result;
-  };
+  // Fills a name's codes ({n}, {date_long} …) for one lesson, the same way
+  // the series wizard and the server do. lessonDate is the form's wall-clock
+  // "YYYY-MM-DDTHH:mm" in the lesson's time zone.
+  const replaceTokens = (pattern: string, lessonNumber: number, lessonDate: string | null) =>
+    fillNameCodes(pattern, {
+      n: lessonNumber,
+      seriesName: course?.title || '',
+      courseName: course?.title || '',
+      day: lessonDate ? lessonDate.slice(0, 10) : null,
+      time: lessonDate ? lessonDate.slice(11, 16) : null,
+    });
 
   useEffect(() => {
     loadCourse();
@@ -1011,7 +973,7 @@ export default function CourseBuilderPage() {
       const lessonNumberForTitle = isEditing
         ? (editingLesson.order ?? 0) + 1
         : (selectedModule.lessons?.length || 0) + 1;
-      const lessonDateForTitle = lessonForm.start_time ? new Date(lessonForm.start_time) : null;
+      const lessonDateForTitle = lessonForm.start_time || null;
       const resolvedTitle = replaceTokens(lessonForm.title, lessonNumberForTitle, lessonDateForTitle);
 
       // Forward the Zoom config so ZoomService can read it from the
@@ -1064,7 +1026,7 @@ export default function CourseBuilderPage() {
           try {
             if (lessonForm.meeting_platform === 'daily') {
               // Replace tokens in Daily.co room name
-              const lessonDate = lessonForm.start_time ? new Date(lessonForm.start_time) : null;
+              const lessonDate = lessonForm.start_time || null;
               const lessonNumber = (selectedModule.lessons?.length || 0) + 1;
               const roomNameWithTokens = replaceTokens(lessonForm.daily_room_name.trim(), lessonNumber, lessonDate);
 
@@ -1086,7 +1048,7 @@ export default function CourseBuilderPage() {
               }
             } else {
               // Replace tokens in Zoom topic
-              const lessonDate = lessonForm.start_time ? new Date(lessonForm.start_time) : null;
+              const lessonDate = lessonForm.start_time || null;
               const lessonNumber = (selectedModule.lessons?.length || 0) + 1;
               const zoomTopicWithTokens = replaceTokens(lessonForm.zoom_topic, lessonNumber, lessonDate);
 
@@ -1245,18 +1207,30 @@ export default function CourseBuilderPage() {
     }
   };
 
+  // Zoom meeting IDs used by more than one lesson (a recurring meeting).
+  const sharedMeetingIds = (() => {
+    const seen = new Map<string, number>();
+    for (const l of modules.flatMap((m) => m.lessons || [])) {
+      const id = (l as { zoom_meeting_id?: string | null }).zoom_meeting_id;
+      if (id) seen.set(id, (seen.get(id) ?? 0) + 1);
+    }
+    return new Set([...seen].filter(([, n]) => n > 1).map(([id]) => id));
+  })();
+
   const handleDeleteLesson = async (lessonId: string, moduleId: string) => {
+    setDeleteZoomToo(true);
     setLessonToDelete({ lessonId, moduleId });
     setShowDeleteLessonDialog(true);
   };
 
-  const confirmDeleteLesson = async (target: { lessonId: string; moduleId: string } | null = lessonToDelete) => {
+  const confirmDeleteLesson = async (target: { lessonId: string; moduleId: string } | null = lessonToDelete, deleteZoom: boolean = deleteZoomToo) => {
     // One delete at a time: a double click doesn't send it twice.
     const lessonToDelete = target;
     if (!lessonToDelete || deletingItem) return;
     setDeletingItem(true);
     try {
-      const response = await fetch(`/api/lms/lessons/${lessonToDelete.lessonId}`, { method: 'DELETE' });
+      // Unticked "Also delete the Zoom meeting": the meeting stays in Zoom.
+      const response = await fetch(`/api/lms/lessons/${lessonToDelete.lessonId}${deleteZoom ? '' : '?keep_meeting=1'}`, { method: 'DELETE' });
       const result = await response.json().catch(() => ({}));
       if (result.success) {
         setModules((prev) =>
@@ -1665,19 +1639,14 @@ export default function CourseBuilderPage() {
 
       // Calendar days are counted in UTC on the plain date, so no timezone
       // can shift a lesson to the day before or after.
-      const startDate = new Date(`${bulkLessonForm.start_date}T00:00:00Z`);
-      const weekly = bulkLessonForm.is_recurring && bulkLessonForm.recurrence_pattern === 'weekly';
-      if (weekly) {
-        // The first lesson is on the chosen day of the week, on or after the start date.
-        const wanted = bulkLessonForm.weekly_days[0] ?? startDate.getUTCDay();
-        startDate.setUTCDate(startDate.getUTCDate() + ((wanted - startDate.getUTCDay() + 7) % 7));
-      }
-      for (let i = 0; i < count; i++) {
-        const lessonDate = new Date(startDate);
-        lessonDate.setUTCDate(lessonDate.getUTCDate() + i * (weekly ? 7 : 1));
-        const dateStr = lessonDate.toISOString().slice(0, 10);
+      // The series' dates as the wizard lists them, without the skipped ones.
+      const skippedDays = new Set(bulkLessonForm.skipped_days ?? []);
+      for (const dateStr of seriesDays(bulkLessonForm, count)) {
+        if (skippedDays.has(dateStr)) continue;
         // Wall-clock in `bulkTimezone` → UTC ISO before sending.
-        lessonDateStrings.push(wallTimeToUTC(`${dateStr}T${bulkLessonForm.start_time}`, bulkTimezone));
+        // A lesson whose time was changed in the list keeps its own time.
+        const time = bulkLessonForm.time_overrides?.[dateStr] || bulkLessonForm.start_time;
+        lessonDateStrings.push(wallTimeToUTC(`${dateStr}T${time}`, bulkTimezone));
       }
 
       // Create lessons with proper Zoom integration
@@ -1740,7 +1709,7 @@ export default function CourseBuilderPage() {
         setBulkLessonForm({
           series_name: '',
           count: '5',
-          titlePattern: 'Session {n}',
+          titlePattern: 'שיעור {n}',
           is_recurring: true,
           recurrence_pattern: 'weekly',
           // Today's date in tenant tz (not UTC), so admin sees the right
@@ -1750,11 +1719,13 @@ export default function CourseBuilderPage() {
           duration_minutes: '60',
           timezone: tenantTimezone,
           weekly_days: [0],
+          skipped_days: [],
+          time_overrides: {},
           end_type: 'count',
           end_count: '5',
           end_date: '',
           create_zoom: true,
-          zoom_topic_pattern: '{series_name} - Session {n}',
+          zoom_topic_pattern: '{series_name} - שיעור {n}',
           zoom_agenda: '',
           zoom_recurring: true,
           // Reset Zoom security settings
@@ -1990,6 +1961,9 @@ export default function CourseBuilderPage() {
     syncingRecordingFor,
     pendingDeleteLessonId: showDeleteLessonDialog ? lessonToDelete?.lessonId ?? null : null,
     onConfirmDelete: () => void confirmDeleteLesson(),
+    deleteZoom: deleteZoomToo,
+    onDeleteZoomChange: setDeleteZoomToo,
+    sharedMeetingIds,
     onCancelDelete: () => {
       setShowDeleteLessonDialog(false);
       setLessonToDelete(null);
@@ -2335,12 +2309,16 @@ export default function CourseBuilderPage() {
         error={lessonDialogError}
         saving={saving}
         onSave={() => void handleCreateLesson()}
-        onDelete={(lessonId) => {
+        onDelete={(lessonId, deleteZoom) => {
           const m = moduleOfLesson(lessonId);
           if (!m) return;
           setShowLessonDialog(false);
-          void confirmDeleteLesson({ lessonId, moduleId: m.id });
+          void confirmDeleteLesson({ lessonId, moduleId: m.id }, deleteZoom);
         }}
+        sharedMeeting={(() => {
+          const id = editingLesson ? modules.flatMap((m) => m.lessons || []).find((l) => l.id === editingLesson.id)?.zoom_meeting_id : null;
+          return !!id && sharedMeetingIds.has(id);
+        })()}
         deleting={deletingItem}
         onOpenMeeting={handleOpenZoomMeeting}
         onSyncRecording={handleSyncRecording}

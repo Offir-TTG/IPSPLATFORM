@@ -84,6 +84,7 @@ export function InlineConfirm({
   onConfirm,
   onCancel,
   busy,
+  children,
 }: {
   text: ReactNode;
   confirmLabel: string;
@@ -91,10 +92,13 @@ export function InlineConfirm({
   onConfirm: () => void;
   onCancel: () => void;
   busy?: boolean;
+  /** More choices under the question, such as also deleting the Zoom meeting. */
+  children?: ReactNode;
 }) {
   return (
     <div role="alertdialog" className="rounded-xl border border-red-200 bg-red-50 p-3.5 dark:border-red-900 dark:bg-red-950/30">
       <p className="text-sm font-semibold text-red-900 dark:text-red-200">{text}</p>
+      {children}
       <div className="mt-2.5 flex flex-wrap gap-2">
         <button
           type="button"
@@ -114,5 +118,32 @@ export function InlineConfirm({
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * In "Delete lesson?": also delete the lesson's Zoom meeting (ticked by
+ * default). For one session of a shared recurring meeting, only that session.
+ */
+export function ZoomAlsoDelete({
+  checked,
+  onChange,
+  shared,
+  t,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  shared: boolean;
+  t: (key: string, fallback: string) => string;
+}) {
+  return (
+    <label className="mt-2.5 flex cursor-pointer items-start gap-2 text-sm text-red-900 dark:text-red-200">
+      <input type="checkbox" className="mt-0.5 h-4 w-4 accent-red-600" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        {shared
+          ? t('admin.courses.builder.deleteZoomSession', 'Also delete this session in Zoom (the rest of the series stays)')
+          : t('admin.courses.builder.deleteZoomMeeting', 'Also delete the Zoom meeting')}
+      </span>
+    </label>
   );
 }

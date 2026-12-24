@@ -1,3 +1,5 @@
+import { fillNameCodes } from '@/lib/lms/nameCodes';
+import { utcToWallTime } from '@/lib/datetime/timezone';
 /**
  * Smart Bulk Lesson Creation API
  * Handles intelligent lesson series creation with proper Zoom integration
@@ -11,7 +13,24 @@ import { createAdminClient } from '@/lib/supabase/server';
 import { verifyTenantAdmin } from '@/lib/tenant/auth';
 
 /**
- * Replace all tokens in a pattern with actual values
+ * The name of a recurring meeting: the pattern with the series and course
+ * names filled in. Codes that change per session (number, date, time) are
+ * dropped with the dashes or commas around them, since Zoom gives every
+ * session the same name. Falls back to the series name.
+ */
+function seriesMeetingName(pattern: string | null | undefined, seriesName: string, courseName: string): string {
+  const name = String(pattern ?? '')
+    .replace(/\{series_name\}/g, seriesName)
+    .replace(/\{course_name\}/g, courseName)
+    .replace(/\s*[-–,|:·]?\s*\{[a-z_0-9]+\}/g, '')
+    .replace(/^[\s\-–,|:·]+|[\s\-–,|:·]+$/g, '')
+    .trim();
+  return (name || seriesName || courseName || 'Live Session').slice(0, 200);
+}
+
+/**
+ * A name pattern filled for one lesson (Zoom topics, Daily room names), the
+ * same way as lesson names: dates and times in the lesson's time zone.
  */
 function replaceAllTokens(
   pattern: string,
@@ -21,84 +40,8 @@ function replaceAllTokens(
   startTime: Date | null,
   timezone: string
 ): string {
-  let result = pattern;
-
-  // Replace basic tokens
-  result = result.replace(/\{n\}/g, lessonNumber.toString());
-  result = result.replace(/\{series_name\}/g, seriesName);
-  result = result.replace(/\{course_name\}/g, courseName);
-
-  if (startTime) {
-    const date = new Date(startTime);
-
-    // Format date tokens
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    const hours = String(date.getHours()).padStart(2, '0');
-    const minutes = String(date.getMinutes()).padStart(2, '0');
-
-    // {date} - YYYY-MM-DD
-    result = result.replace(/\{date\}/g, `${year}-${month}-${day}`);
-
-    // {date_short} - DD/MM
-    result = result.replace(/\{date_short\}/g, `${day}/${month}`);
-
-    // {dd} - Day of month (01-31)
-    result = result.replace(/\{dd\}/g, day);
-
-    // {mm} - Month number (01-12)
-    result = result.replace(/\{mm\}/g, month);
-
-    // {date_long} - Full date with day name (localized)
-    try {
-      const dateLong = date.toLocaleDateString('he-IL', {
-        weekday: 'long',
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-        timeZone: timezone || 'UTC'
-      });
-      result = result.replace(/\{date_long\}/g, dateLong);
-    } catch (e) {
-      console.error('Error formatting date_long:', e);
-    }
-
-    // {time} - HH:MM
-    result = result.replace(/\{time\}/g, `${hours}:${minutes}`);
-
-    // {time_12h} - 12-hour format
-    const hours12 = date.getHours() % 12 || 12;
-    const ampm = date.getHours() >= 12 ? 'PM' : 'AM';
-    result = result.replace(/\{time_12h\}/g, `${hours12}:${minutes} ${ampm}`);
-
-    // {day} - Day of week
-    try {
-      const dayName = date.toLocaleDateString('he-IL', {
-        weekday: 'long',
-        timeZone: timezone || 'UTC'
-      });
-      result = result.replace(/\{day\}/g, dayName);
-    } catch (e) {
-      console.error('Error formatting day:', e);
-    }
-
-    // {month} - Month name
-    try {
-      const monthName = date.toLocaleDateString('he-IL', {
-        month: 'long',
-        timeZone: timezone || 'UTC'
-      });
-      result = result.replace(/\{month\}/g, monthName);
-    } catch (e) {
-      console.error('Error formatting month:', e);
-    }
-
-    // {year} - Year
-    result = result.replace(/\{year\}/g, year.toString());
-  }
-
-  return result;
+  const wall = startTime ? utcToWallTime(startTime.toISOString(), timezone || 'UTC') : '';
+  return fillNameCodes(pattern, { n: lessonNumber, seriesName, courseName, day: wall.slice(0, 10), time: wall.slice(11, 16) });
 }
 
 export async function POST(request: NextRequest) {
@@ -255,55 +198,15 @@ export async function POST(request: NextRequest) {
       const lessonNumber = i + 1;
       const startTime = calculatedDates[i];
 
-      // Format date for this lesson
-      let dateStr = '';
-      let dateShortStr = '';
-      let dateLongStr = '';
-      let timeStr = '';
-      if (startTime) {
-        try {
-          const startDate = new Date(startTime);
-          const tz = timezone || 'UTC';
-
-          // Full date: YYYY-MM-DD
-          dateStr = startDate.toLocaleDateString('en-CA', { timeZone: tz }); // ISO format YYYY-MM-DD
-
-          // Short date: DD/MM
-          dateShortStr = startDate.toLocaleDateString('he-IL', {
-            day: '2-digit',
-            month: '2-digit',
-            timeZone: tz
-          });
-
-          // Long date: Day name, DD Month YYYY
-          dateLongStr = startDate.toLocaleDateString('he-IL', {
-            weekday: 'long',
-            day: '2-digit',
-            month: 'long',
-            year: 'numeric',
-            timeZone: tz
-          });
-
-          // Time: HH:MM
-          timeStr = startDate.toLocaleTimeString('he-IL', {
-            hour: '2-digit',
-            minute: '2-digit',
-            hour12: false,
-            timeZone: tz
-          });
-        } catch (e) {
-          console.error('Error formatting date:', e);
-        }
-      }
-
-      // Generate lesson title from pattern with date tokens
-      const lessonTitle = title_pattern
-        .replace('{n}', lessonNumber.toString())
-        .replace('{series_name}', series_name)
-        .replace('{date}', dateStr)
-        .replace('{date_short}', dateShortStr)
-        .replace('{date_long}', dateLongStr)
-        .replace('{time}', timeStr);
+      // The lesson's name, with every code filled in its own time zone.
+      const wall = startTime ? utcToWallTime(startTime, timezone || 'UTC') : ''; // "YYYY-MM-DDTHH:mm"
+      const lessonTitle = fillNameCodes(title_pattern, {
+        n: lessonNumber,
+        seriesName: series_name,
+        courseName,
+        day: wall.slice(0, 10),
+        time: wall.slice(11, 16),
+      });
 
       // Create the lesson with all Zoom configuration
       const lessonResult = await lessonService.createLesson({
@@ -358,62 +261,38 @@ export async function POST(request: NextRequest) {
     if (create_zoom_meetings) {
       const zoomService = new ZoomService(tenantId);
 
-      // If recurring Zoom meeting, create one recurring meeting for all
-      if (zoom_recurring && recurrence_type === 'weekly' && createdLessons.length > 1) {
+      // One recurring Zoom meeting for the whole series: one link, each lesson
+      // linked to its own session. Recordings reach each lesson by its session
+      // time. Zoom keeps one name for every session, so only the series-wide
+      // codes of the name pattern are filled in.
+      if (zoom_recurring && (recurrence_type === 'weekly' || recurrence_type === 'daily') && createdLessons.length > 1) {
         try {
-          // For now, create individual meetings
-          // TODO: Implement Zoom recurring meeting API
-          for (let i = 0; i < createdLessons.length; i++) {
-            const lesson = createdLessons[i];
-            const lessonNumber = i + 1;
-
-            // Replace all tokens in Zoom topic
-            const zoomTopic = replaceAllTokens(
-              zoom_topic_pattern,
-              lessonNumber,
-              series_name,
-              courseName,
-              lesson.start_time ? new Date(lesson.start_time) : null,
-              timezone || 'UTC'
-            );
-
-            try {
-              const zoomResult = await zoomService.createMeetingForLesson(
-                lesson.id,
-                {
-                  topic: zoomTopic,
-                  agenda: zoom_agenda || undefined,
-                  start_time: lesson.start_time,
-                  duration: duration_minutes,
-                  timezone: timezone,
-                  password: zoom_passcode || undefined,
-                  settings: {
-                    host_video: zoom_host_video,
-                    participant_video: zoom_participant_video,
-                    join_before_host: zoom_join_before_host,
-                    mute_upon_entry: zoom_mute_upon_entry,
-                    waiting_room: zoom_waiting_room,
-                    auto_recording: zoom_auto_recording,
-                    audio: zoom_audio,
-                    recording_play_on_active_speaker: zoom_record_speaker_view,
-                    meeting_authentication: zoom_require_authentication,
-                  },
-                }
-              );
-
-              if (zoomResult.success) {
-                zoomSuccessCount++;
-              } else {
-                zoomFailCount++;
-                console.error(`Failed to create Zoom meeting for lesson ${lesson.id}:`, zoomResult.error);
-              }
-            } catch (err) {
-              zoomFailCount++;
-              console.error(`Error creating Zoom meeting for lesson ${lesson.id}:`, err);
-            }
-          }
+          const result = await zoomService.createRecurringMeetingForLessons(
+            createdLessons.map((l: any) => ({ id: l.id, start_time: l.start_time })),
+            {
+              topic: seriesMeetingName(zoom_topic_pattern, series_name, courseName),
+              repeat: recurrence_type,
+              agenda: zoom_agenda || undefined,
+              duration: duration_minutes,
+              timezone: timezone || 'UTC',
+              password: zoom_passcode || undefined,
+              settings: {
+                host_video: zoom_host_video,
+                participant_video: zoom_participant_video,
+                join_before_host: zoom_join_before_host,
+                mute_upon_entry: zoom_mute_upon_entry,
+                waiting_room: zoom_waiting_room,
+                auto_recording: zoom_auto_recording,
+                audio: zoom_audio,
+                recording_play_on_active_speaker: zoom_record_speaker_view,
+                meeting_authentication: zoom_require_authentication,
+              },
+            },
+          );
+          zoomSuccessCount = result.created;
+          zoomFailCount = result.failed;
         } catch (error) {
-          console.error('Error creating recurring Zoom meetings:', error);
+          console.error('Error creating the recurring Zoom meeting:', error);
           zoomFailCount = createdLessons.length;
         }
       } else {

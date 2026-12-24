@@ -26,6 +26,8 @@ interface CreateMeetingParams {
   password?: string;
   agenda?: string;
   settings?: ZoomMeetingSettings;
+  /** Recurring meetings (type 8): 1 = daily, 2 = weekly; weekly_days "1"-"7", Sunday = 1. */
+  recurrence?: { type: 1 | 2 | 3; repeat_interval: number; weekly_days?: string; end_times?: number; /** UTC, "yyyy-MM-ddTHH:mm:ssZ". */ end_date_time?: string };
 }
 
 interface ZoomMeeting {
@@ -40,6 +42,8 @@ interface ZoomMeeting {
   start_url: string;
   password?: string;
   settings: ZoomMeetingSettings;
+  /** The sessions of a recurring meeting, as Zoom planned them. */
+  occurrences?: { occurrence_id: string; start_time: string; duration: number; status?: string }[];
 }
 
 interface ZoomRecording {
@@ -235,6 +239,7 @@ export class ZoomClient {
         timezone: params.timezone || 'UTC',
         password: params.password,
         agenda: params.agenda,
+        ...(params.recurrence ? { recurrence: params.recurrence } : {}),
         settings: {
           host_video: true,
           participant_video: true,
@@ -294,10 +299,12 @@ export class ZoomClient {
    */
   async updateMeeting(
     meetingId: string,
-    params: Partial<CreateMeetingParams>
+    params: Partial<CreateMeetingParams>,
+    occurrenceId?: string
   ): Promise<void> {
     try {
-      await this.api.patch(`/meetings/${meetingId}`, params);
+      // With an occurrence, only that session of a recurring meeting changes.
+      await this.api.patch(`/meetings/${meetingId}`, params, occurrenceId ? { params: { occurrence_id: occurrenceId } } : undefined);
     } catch (error) {
       console.error('Failed to update Zoom meeting:', error);
       if (axios.isAxiosError(error)) {
@@ -311,9 +318,10 @@ export class ZoomClient {
   /**
    * Delete a meeting
    */
-  async deleteMeeting(meetingId: string): Promise<void> {
+  async deleteMeeting(meetingId: string, occurrenceId?: string): Promise<void> {
     try {
-      await this.api.delete(`/meetings/${meetingId}`);
+      // With an occurrence, only that session of a recurring meeting goes.
+      await this.api.delete(`/meetings/${meetingId}`, occurrenceId ? { params: { occurrence_id: occurrenceId } } : undefined);
     } catch (error) {
       console.error('Failed to delete Zoom meeting:', error);
       if (axios.isAxiosError(error)) {

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { formatInTimezone, resolveDisplayTimezone } from '@/lib/datetime/timezone';
 import { lengthText, meetingOf, type BuilderLesson, type BuilderModule, type Translate } from './types';
-import { InlineConfirm } from './SidePanel';
+import { InlineConfirm, ZoomAlsoDelete } from './SidePanel';
 
 /** How many lessons a module shows before "Show N more". */
 const SHOWN = 5;
@@ -41,6 +41,11 @@ export interface LessonActions {
   onConfirmDelete: () => void;
   onCancelDelete: () => void;
   deleting: boolean;
+  /** "Also delete the Zoom meeting" in the delete question. */
+  deleteZoom: boolean;
+  onDeleteZoomChange: (v: boolean) => void;
+  /** Zoom meeting IDs that several lessons share (one recurring meeting). */
+  sharedMeetingIds: Set<string>;
 }
 
 /**
@@ -301,7 +306,16 @@ function SortableLesson({
           onConfirm={actions.onConfirmDelete}
           onCancel={actions.onCancelDelete}
           busy={actions.deleting}
-        />
+        >
+          {meetingOf(lesson) === 'zoom' && (
+            <ZoomAlsoDelete
+              checked={actions.deleteZoom}
+              onChange={actions.onDeleteZoomChange}
+              shared={!!lesson.zoom_meeting_id && actions.sharedMeetingIds.has(lesson.zoom_meeting_id)}
+              t={t}
+            />
+          )}
+        </InlineConfirm>
       </div>
     )}
     </div>

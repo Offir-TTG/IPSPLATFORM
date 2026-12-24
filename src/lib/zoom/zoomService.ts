@@ -25,6 +25,27 @@ function toZoomWallClock(utcIso: string, timezone: string): string {
   return `${wall}:00`; // append seconds → "YYYY-MM-DDTHH:mm:ss"
 }
 
+/**
+ * A lesson that is one session of a shared recurring meeting keeps that
+ * session's Zoom occurrence id in zoom_meeting_uuid as "occ:<meeting>:<id>".
+ * Zoom gives each held session its own uuid, which never looks like this, so
+ * recordings are matched by meeting ID and time (findSessionForRecording).
+ */
+const OCCURRENCE_PREFIX = 'occ:';
+export function occurrenceUuid(meetingId: string, occurrenceId: string): string {
+  return `${OCCURRENCE_PREFIX}${meetingId}:${occurrenceId}`;
+}
+export function occurrenceIdOf(uuid: string | null | undefined): string | null {
+  if (!uuid?.startsWith(OCCURRENCE_PREFIX)) return null;
+  return uuid.slice(uuid.lastIndexOf(':') + 1) || null;
+}
+
+/** Day of the week (Zoom: Sunday = 1 … Saturday = 7) of a moment in a time zone. */
+function zoomWeekday(utcIso: string, timezone: string): number {
+  const wall = utcToWallTime(utcIso, timezone); // "YYYY-MM-DDTHH:mm"
+  return new Date(`${wall.slice(0, 10)}T12:00:00Z`).getUTCDay() + 1;
+}
+
 // ============================================================================
 // TYPES
 // ============================================================================
@@ -283,6 +304,104 @@ export class ZoomService {
       const errorMessage = error instanceof Error ? error.message : 'Internal server error';
       return { success: false, error: errorMessage };
     }
+  }
+
+  /**
+   * One recurring Zoom meeting for a series: a single link for every lesson.
+   * Each lesson is linked to its own session (occurrence), so its time can be
+   * changed or the lesson deleted without touching the others, and each
+   * session's recording reaches its lesson automatically. A lesson whose date
+   * has no session in Zoom's plan gets a meeting of its own.
+   */
+  async createRecurringMeetingForLessons(
+    lessons: { id: string; start_time: string }[],
+    options: Omit<Partial<CreateMeetingOptions>, 'type' | 'start_time'> & { topic: string; timezone: string; repeat: 'daily' | 'weekly' },
+  ): Promise<{ created: number; failed: number; joinUrl?: string; error?: string }> {
+    const sorted = [...lessons].filter((l) => l.start_time).sort((a, b) => a.start_time.localeCompare(b.start_time));
+    if (sorted.length === 0) return { created: 0, failed: lessons.length, error: 'No lesson times' };
+    const supabase = createAdminClient();
+    const tz = options.timezone || 'UTC';
+    const first = sorted[0];
+    const duration = options.duration || 60;
+    const zoomClient = await this.getZoomClient();
+
+    const meeting = await zoomClient.createMeeting({
+      topic: options.topic,
+      type: 8,
+      agenda: options.agenda,
+      start_time: toZoomWallClock(first.start_time, tz),
+      duration,
+      timezone: tz,
+      password: options.password,
+      settings: options.settings,
+      // Planned up to the last lesson's day, so a skipped date (a holiday
+      // week) doesn't cut the end of the series; the skipped sessions are
+      // taken out below. Half a day after the last start ends it before the
+      // next daily or weekly session.
+      recurrence: {
+        ...(options.repeat === 'daily'
+          ? { type: 1 as const }
+          : { type: 2 as const, weekly_days: String(zoomWeekday(first.start_time, tz)) }),
+        repeat_interval: 1,
+        end_date_time: new Date(new Date(sorted[sorted.length - 1].start_time).getTime() + 12 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      },
+    });
+    const meetingId = String(meeting.id);
+    const occurrences = meeting.occurrences ?? [];
+
+    // Each lesson takes the session on its own day (in the series' time zone).
+    const dayOf = (iso: string) => utcToWallTime(iso, tz).slice(0, 10);
+    const free = new Map<string, { occurrence_id: string; start_time: string }>();
+    for (const o of occurrences) if (o.status !== 'deleted') free.set(dayOf(o.start_time), o);
+
+    let created = 0;
+    let failed = 0;
+    for (const lesson of sorted) {
+      const occurrence = free.get(dayOf(lesson.start_time));
+      if (!occurrence) {
+        // Not in Zoom's plan: a meeting of its own, so the lesson still has a link.
+        const own = await this.createMeetingForLesson(lesson.id, { ...options, start_time: lesson.start_time, duration, timezone: tz });
+        if (own.success) created++;
+        else failed++;
+        continue;
+      }
+      free.delete(dayOf(lesson.start_time));
+      // A session planned at another time of day is moved to the lesson's time.
+      if (Math.abs(new Date(occurrence.start_time).getTime() - new Date(lesson.start_time).getTime()) > 60_000) {
+        await zoomClient
+          .updateMeeting(meetingId, { start_time: toZoomWallClock(lesson.start_time, tz), duration, timezone: tz }, occurrence.occurrence_id)
+          .catch((e) => console.error('[Zoom] Could not move a session to its lesson time:', e));
+      }
+      const { error } = await supabase.from('zoom_sessions').insert({
+        tenant_id: this.tenantId,
+        lesson_id: lesson.id,
+        zoom_meeting_id: meetingId,
+        zoom_meeting_uuid: occurrenceUuid(meetingId, occurrence.occurrence_id),
+        join_url: meeting.join_url,
+        start_url: meeting.start_url,
+        scheduled_start: lesson.start_time,
+        duration_minutes: duration,
+        recording_status: 'none',
+        storage_location: 'zoom',
+      });
+      if (error) {
+        console.error('[Zoom] Could not save the session of lesson', lesson.id, error.message);
+        failed++;
+        continue;
+      }
+      await supabase
+        .from('lessons')
+        .update({ zoom_meeting_id: meetingId, zoom_join_url: meeting.join_url, zoom_start_url: meeting.start_url })
+        .eq('id', lesson.id);
+      created++;
+    }
+    failed += lessons.length - sorted.length;
+
+    // Sessions no lesson took (the plan had more days) are taken out of Zoom.
+    for (const o of free.values()) {
+      await zoomClient.deleteMeeting(meetingId, o.occurrence_id).catch(() => undefined);
+    }
+    return { created, failed, joinUrl: meeting.join_url };
   }
 
   /**
@@ -756,9 +875,28 @@ export class ZoomService {
       console.log('[updateMeetingForLesson] Updating Zoom meeting:', zoomSession.zoom_meeting_id);
       console.log('[updateMeetingForLesson] Update params:', JSON.stringify(updateParams, null, 2));
 
-      // Update the Zoom meeting via API
+      // Update the Zoom meeting via API. A lesson that is one session of a
+      // shared recurring meeting changes only its own session: its time,
+      // length, agenda and settings. The name and passcode belong to the
+      // whole series and stay.
       const zoomClient = await this.getZoomClient();
-      await zoomClient.updateMeeting(zoomSession.zoom_meeting_id, updateParams);
+      const occurrenceId = occurrenceIdOf(zoomSession.zoom_meeting_uuid);
+      if (occurrenceId) {
+        delete updateParams.topic;
+        delete updateParams.password;
+        if (Object.keys(updateParams).some((k) => k !== 'timezone')) {
+          await zoomClient.updateMeeting(zoomSession.zoom_meeting_id, updateParams, occurrenceId);
+        }
+      } else {
+        // A held session of a shared meeting (its id now Zoom's session uuid)
+        // leaves the meeting alone: changing it would move every other lesson.
+        const { count: sharedWith } = await supabase
+          .from('zoom_sessions')
+          .select('id', { count: 'exact', head: true })
+          .eq('zoom_meeting_id', zoomSession.zoom_meeting_id)
+          .neq('id', zoomSession.id);
+        if (!sharedWith) await zoomClient.updateMeeting(zoomSession.zoom_meeting_id, updateParams);
+      }
 
       console.log('[updateMeetingForLesson] Zoom meeting updated successfully');
 

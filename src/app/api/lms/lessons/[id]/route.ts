@@ -160,7 +160,9 @@ export async function DELETE(
 
     console.log('[DELETE /api/lms/lessons/[id]] Calling lessonService.deleteLesson');
     // Delete lesson
-    const result = await lessonService.deleteLesson(params.id);
+    // ?keep_meeting=1: the admin chose to keep the Zoom meeting in Zoom.
+    const keepMeeting = request.nextUrl.searchParams.get('keep_meeting') === '1';
+    const result = await lessonService.deleteLesson(params.id, { keepMeeting });
     console.log('[DELETE /api/lms/lessons/[id]] Delete result:', result);
 
     if (!result.success) {

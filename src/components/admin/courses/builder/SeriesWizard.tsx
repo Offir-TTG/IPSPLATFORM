@@ -1,14 +1,16 @@
 'use client';
 
+import { fillNameCodes } from '@/lib/lms/nameCodes';
 import { useMemo, useState } from 'react';
-import { Check, ChevronDown, Loader2, Minus, Plus, Video } from 'lucide-react';
+import { Check, Loader2, Minus, Plus, Video, VideoOff, X } from 'lucide-react';
 import { SidePanel, panelPrimary, panelSecondary } from './SidePanel';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import TokenInserter, { type Token } from '@/components/ui/token-inserter';
-import { ZoomSettingsPanel, type ZoomSettings } from '@/components/admin/lms/ZoomSettingsPanel';
-import { DurationPicker, Segmented, SwitchRow, TimezonePicker } from './pickers';
+import type { ZoomSettings } from '@/components/admin/lms/ZoomSettingsPanel';
+import { OnOffRow, ZoomMeetingSettings } from './ZoomMeetingSettings';
+import { DurationPicker, Segmented, TimezonePicker } from './pickers';
 import { joinedBar, joinedSegment } from '@/components/admin/notifications/kit';
 import type { Translate } from './types';
 
@@ -24,6 +26,10 @@ export interface BulkLessonFormState {
   duration_minutes: string;
   timezone: string;
   weekly_days: number[];
+  /** Dates ("YYYY-MM-DD") of the series left out, such as a holiday week. */
+  skipped_days?: string[];
+  /** A different time ("HH:mm") for some dates ("YYYY-MM-DD"); the rest use start_time. */
+  time_overrides?: Record<string, string>;
   end_type: string;
   end_count: string;
   end_date: string;
@@ -77,6 +83,9 @@ type Step = 'name' | 'dates' | 'meeting';
  * of the lessons it will make) and Video meeting. "One lesson" at the top
  * switches to the single-lesson panel.
  */
+/** Name codes that are the same for every session of a series. */
+const SERIES_ZOOM_CODES = new Set(['{series_name}', '{course_name}']);
+
 export function SeriesWizard({
   open,
   onClose,
@@ -112,10 +121,40 @@ export function SeriesWizard({
   const locale = isRtl ? 'he-IL' : 'en-US';
   const [step, setStep] = useState<Step>('name');
   const [tried, setTried] = useState<Step | null>(null);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  // The Zoom name starts as the lesson name (one meeting per lesson) or the
+  // series name (one recurring meeting), until the admin changes it.
+  const [zoomEdited, setZoomEdited] = useState(false);
+  // Codes show in the field by their Hebrew names ({שם הסדרה}), so a Hebrew
+  // name doesn't get its words reordered by English codes; they're saved as
+  // the English codes the server fills in ({series_name}).
+  const codeNames = zoomTokens.map((tk) => [tk.key, `{${t(tk.labelKey ?? '', tk.label)}}`] as const);
+  const shown = (pattern: string) => codeNames.reduce((s, [code, name]) => s.split(code).join(name), pattern);
+  const stored = (text: string) => codeNames.reduce((s, [code, name]) => s.split(name).join(code), text);
+  const zoomDefault = (recurring: boolean) => (recurring ? '{series_name}' : form.titlePattern);
+  // A recurring meeting has one name in Zoom for every session: only codes
+  // that are the same for the whole series fit in it.
+  const seriesZoomTokens = zoomTokens.filter((tk) => SERIES_ZOOM_CODES.has(tk.key));
+  const sessionCodeInZoomName =
+    form.zoom_recurring && (form.zoom_topic_pattern.match(/\{[a-z_0-9]+\}/g) ?? []).some((code) => !SERIES_ZOOM_CODES.has(code));
   const count = parseInt(form.end_count, 10);
   const weekly = form.recurrence_pattern === 'weekly';
   const days = useMemo(() => seriesDays(form, count), [form, count]);
+  // Dates left out stay in the list (crossed out, with Restore); the lessons
+  // are the rest, numbered in order.
+  const skipped = new Set(form.skipped_days ?? []);
+  const kept = days.filter((d) => !skipped.has(d));
+  const lessons = kept.length;
+  // A lesson's time: its own when changed in the list, else the series time.
+  const timeOf = (iso: string) => form.time_overrides?.[iso] || form.start_time;
+  const [editingTime, setEditingTime] = useState<string | null>(null);
+  const setTimeFor = (iso: string, time: string) => {
+    const next = { ...(form.time_overrides ?? {}) };
+    if (!time || time === form.start_time) delete next[iso];
+    else next[iso] = time;
+    setForm({ time_overrides: next });
+  };
+  const toggleSkip = (iso: string) =>
+    setForm({ skipped_days: skipped.has(iso) ? [...skipped].filter((d) => d !== iso) : [...skipped, iso] });
 
   const problems: Record<Step, string | null> = {
     name: !form.series_name.trim()
@@ -127,11 +166,15 @@ export function SeriesWizard({
       ? t('admin.courses.builder.dateRequired', 'Choose a start date and a time.')
       : !Number.isFinite(count) || count < 1 || count > 50
         ? t('lms.builder.lessons_count_range', 'Please enter a number between 1 and 50')
-        : null,
+        : lessons === 0
+          ? t('admin.courses.builder.allSkipped', 'Every date is skipped. Restore at least one.')
+          : null,
     meeting:
       form.create_meeting && form.meeting_platform === 'zoom' && !form.zoom_topic_pattern.trim()
         ? t('lms.builder.zoom_topic_pattern_required', 'Zoom topic pattern is required when creating Zoom meetings')
-        : form.create_meeting && form.meeting_platform === 'daily' && !form.daily_room_pattern.trim()
+        : form.create_meeting && form.meeting_platform === 'zoom' && sessionCodeInZoomName
+          ? t('admin.courses.builder.zoomSeriesNoSessionCodes', 'Take the lesson number and date out of the name: a recurring meeting has one name for every session.')
+          : form.create_meeting && form.meeting_platform === 'daily' && !form.daily_room_pattern.trim()
           ? t('lms.builder.daily_room_pattern_required', 'Daily.co room pattern is required when creating Daily.co rooms')
           : null,
   };
@@ -153,6 +196,9 @@ export function SeriesWizard({
       }
     }
     setTried(null);
+    if (target === 'meeting' && !zoomEdited && form.titlePattern.trim()) {
+      setForm({ zoom_topic_pattern: zoomDefault(form.zoom_recurring) });
+    }
     setStep(target);
   };
   const next = () => {
@@ -165,6 +211,7 @@ export function SeriesWizard({
   const close = () => {
     setStep('name');
     setTried(null);
+    setZoomEdited(false);
     onClose();
   };
 
@@ -174,16 +221,61 @@ export function SeriesWizard({
   const shortDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(locale, { day: 'numeric', month: 'numeric', timeZone: 'UTC' });
   /** The chosen weekday is the start date's own. */
   const fromStartDate = !!form.start_date && form.weekly_days[0] === new Date(`${form.start_date}T00:00:00Z`).getUTCDay();
+  // The same filling the server uses when it creates the lessons.
   const lessonName = (i: number, iso: string) =>
-    form.titlePattern
-      .replace(/\{n\}/g, String(i + 1))
-      .replace(/\{series_name\}/g, form.series_name)
-      .replace(/\{date\}/g, iso);
+    fillNameCodes(form.titlePattern, { n: i + 1, seriesName: form.series_name, day: iso, time: form.time_overrides?.[iso] || form.start_time });
   const chip = (on: boolean) =>
     `min-h-[40px] min-w-[44px] rounded-full border px-3 text-sm font-semibold transition-colors ${
       on ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card hover:bg-muted'
     }`;
   const problemNote = tried === step && problems[step] ? <p className="text-[13px] font-medium text-red-600 dark:text-red-400">{problems[step]}</p> : null;
+
+  // Video step: where the lessons meet, as three cards.
+  const place: 'zoom' | 'daily' | 'none' = !form.create_meeting ? 'none' : form.meeting_platform;
+  const pickPlace = (v: 'zoom' | 'daily' | 'none') =>
+    setForm({
+      create_meeting: v !== 'none',
+      meeting_platform: v === 'none' ? form.meeting_platform : v,
+      create_zoom: v === 'zoom',
+      create_daily: v === 'daily',
+    });
+  const placeCards: { value: 'zoom' | 'daily' | 'none'; title: string; hint: string; iconClass: string }[] = [
+    { value: 'zoom', title: t('lms.lesson.platform_zoom', 'Zoom'), hint: t('admin.zoom.zoomHint', 'A meeting on your Zoom account'), iconClass: 'bg-blue-600 text-white' },
+    { value: 'daily', title: t('lms.lesson.platform_daily', 'Daily.co'), hint: t('admin.zoom.dailyHint', 'A video room inside the portal'), iconClass: 'bg-slate-700 text-white' },
+    { value: 'none', title: t('admin.zoom.noMeeting', 'No video meeting'), hint: t('admin.zoom.noMeetingHint', 'In person, or recordings only'), iconClass: 'bg-muted text-muted-foreground' },
+  ];
+  // The Zoom name as it will show, for the first lesson.
+  const zoomExample = (() => {
+    if (!form.zoom_topic_pattern.trim()) return '';
+    if (!form.zoom_recurring) {
+      const first = kept[0];
+      return fillNameCodes(form.zoom_topic_pattern, { n: 1, seriesName: form.series_name, day: first, time: first ? timeOf(first) : form.start_time });
+    }
+    return fillNameCodes(form.zoom_topic_pattern, { n: 1, seriesName: form.series_name }).replace(/\s*[-–,|:·]?\s*\{[a-z_0-9]+\}/g, '').trim() || form.series_name;
+  })();
+  const recordingLabel: Record<string, string> = {
+    cloud: t('admin.zoom.sumRecCloud', 'Recorded in the cloud'),
+    local: t('admin.zoom.sumRecLocal', "Recorded on the host's computer"),
+    none: t('admin.zoom.sumRecNone', 'Not recorded'),
+  };
+  const changedTimes = kept.filter((d) => form.time_overrides?.[d]).length;
+  const summary = [
+    t('admin.zoom.sumLessons', '{n} lessons').replace('{n}', String(lessons)),
+    weekly
+      ? t('admin.zoom.sumWeekly', 'Every {day} at {time}').replace('{day}', weekday(form.weekly_days[0] ?? 0)).replace('{time}', form.start_time)
+      : t('admin.zoom.sumDaily', 'Every day at {time}').replace('{time}', form.start_time),
+    ...(changedTimes ? [t('admin.zoom.sumChangedTimes', '{n} at a different time').replace('{n}', String(changedTimes))] : []),
+    place === 'none'
+      ? t('admin.zoom.noMeeting', 'No video meeting')
+      : place === 'daily'
+        ? t('admin.zoom.sumDaily1', 'A Daily.co room for each lesson')
+        : form.zoom_recurring
+          ? t('admin.zoom.sumOneLink', 'Recurring Zoom meeting, one link')
+          : t('admin.zoom.sumLinkEach', 'A Zoom meeting for each lesson'),
+    ...(place === 'zoom' ? [recordingLabel[form.zoom_auto_recording || 'none']] : []),
+    ...(place === 'zoom' && form.zoom_waiting_room ? [t('admin.zoom.waitingRoom', 'Waiting room')] : []),
+    form.is_published ? t('admin.zoom.sumPublished', 'Published') : t('lms.builder.draft', 'Draft'),
+  ];
 
   return (
     <SidePanel
@@ -212,7 +304,7 @@ export function SeriesWizard({
               ? t('admin.notifications.wizard.continueTo', 'Continue to {step}').replace('{step}', steps[index + 1].label)
               : saving
                 ? t('lms.lesson.creating', 'Creating...')
-                : t('admin.courses.builder.createNLessons', 'Create {n} lessons').replace('{n}', String(count || 0))}
+                : t('admin.courses.builder.createNLessons', 'Create {n} lessons').replace('{n}', String(lessons))}
           </button>
           <button type="button" onClick={() => (index === 0 ? close() : setStep(steps[index - 1].id))} disabled={saving} className={panelSecondary}>
             {index === 0 ? t('common.cancel', 'Cancel') : t('admin.notifications.wizard.back', 'Back')}
@@ -253,7 +345,12 @@ export function SeriesWizard({
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="series-pattern">{t('lms.lesson.title_pattern_label', 'Lesson Title Pattern')} *</Label>
-                  <Input id="series-pattern" value={form.titlePattern} onChange={(e) => setForm({ titlePattern: e.target.value })} />
+                  <Input id="series-pattern" dir="auto" value={shown(form.titlePattern)} onChange={(e) => setForm({ titlePattern: stored(e.target.value) })} />
+                  {form.titlePattern.trim() && (
+                    <p className="text-xs text-muted-foreground" dir="auto">
+                      {t('admin.courses.builder.patternExample', 'First lesson: {name}').replace('{name}', lessonName(0, days[0] ?? form.start_date ?? ''))}
+                    </p>
+                  )}
                   <TokenInserter
                     tokens={lessonTokens}
                     onInsertToken={(token) => insertToken(form.titlePattern, token, (v) => setForm({ titlePattern: v }))}
@@ -386,25 +483,80 @@ export function SeriesWizard({
                       <>
                         <p className="mb-2 mt-0.5 text-xs text-muted-foreground">
                           {t('admin.courses.builder.seriesRange', '{n} lessons · {from} to {to}')
-                            .replace('{n}', String(days.length))
-                            .replace('{from}', shortDay(days[0]))
-                            .replace('{to}', shortDay(days[days.length - 1]))}
+                            .replace('{n}', String(lessons))
+                            .replace('{from}', shortDay(kept[0] ?? days[0]))
+                            .replace('{to}', shortDay(kept[kept.length - 1] ?? days[days.length - 1]))}
+                          {skipped.size > 0 && days.some((d) => skipped.has(d)) && (
+                            <> · {t('admin.courses.builder.skippedCount', '{n} skipped').replace('{n}', String(days.filter((d) => skipped.has(d)).length))}</>
+                          )}
                         </p>
                         <ol className="max-h-96 overflow-y-auto">
-                          {days.map((iso, i) => (
-                            <li key={iso} className="relative grid grid-cols-[22px_1fr] gap-2 py-1.5">
-                              {i < days.length - 1 && <span className="absolute start-[10.5px] top-8 -bottom-1 w-px bg-border" aria-hidden />}
-                              <span className="grid h-[22px] w-[22px] place-items-center rounded-full bg-primary/10 text-[11px] font-bold text-primary" aria-hidden>
-                                {i + 1}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="truncate text-[13px] font-semibold">{lessonName(i, iso) || `#${i + 1}`}</div>
-                                <div className="text-xs tabular-nums text-muted-foreground">
-                                  {dayLabel(iso)} · {form.start_time}
+                          {days.map((iso, i) => {
+                            const off = skipped.has(iso);
+                            const n = kept.indexOf(iso);
+                            return (
+                              <li key={iso} className="relative grid grid-cols-[22px_1fr_auto] items-start gap-2 py-1.5">
+                                {i < days.length - 1 && <span className="absolute start-[10.5px] top-8 -bottom-1 w-px bg-border" aria-hidden />}
+                                <span
+                                  className={`grid h-[22px] w-[22px] place-items-center rounded-full text-[11px] font-bold ${off ? 'bg-muted text-muted-foreground' : 'bg-primary/10 text-primary'}`}
+                                  aria-hidden
+                                >
+                                  {off ? '–' : n + 1}
+                                </span>
+                                <div className="min-w-0">
+                                  {off ? (
+                                    <div className="text-[13px] font-semibold text-muted-foreground line-through">{dayLabel(iso)}</div>
+                                  ) : (
+                                    <div className="break-words text-[13px] font-semibold leading-snug">{lessonName(n, iso) || `#${n + 1}`}</div>
+                                  )}
+                                  {off ? (
+                                    <div className="text-xs text-muted-foreground">{t('admin.courses.builder.skippedDay', 'No lesson this day')}</div>
+                                  ) : editingTime === iso ? (
+                                    <div className="mt-1 flex items-center gap-1.5">
+                                      <input
+                                        type="time"
+                                        autoFocus
+                                        value={timeOf(iso)}
+                                        onChange={(e) => setTimeFor(iso, e.target.value)}
+                                        onBlur={() => setEditingTime(null)}
+                                        aria-label={t('admin.courses.builder.lessonTime', 'Time of this lesson')}
+                                        className="h-8 rounded-md border border-border bg-background px-1.5 text-xs tabular-nums"
+                                      />
+                                      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setEditingTime(null)} className="min-h-[32px] rounded-md px-2 text-xs font-semibold text-primary hover:bg-primary/10">
+                                        {t('common.done', 'Done')}
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-wrap items-center gap-x-1.5 text-xs tabular-nums text-muted-foreground">
+                                      <span>{dayLabel(iso)} ·</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingTime(iso)}
+                                        className={`rounded px-1 underline decoration-dotted underline-offset-2 hover:bg-muted ${form.time_overrides?.[iso] ? 'font-bold text-primary' : ''}`}
+                                        title={t('admin.courses.builder.changeTime', 'Change the time of this lesson')}
+                                      >
+                                        {timeOf(iso)}
+                                      </button>
+                                      {form.time_overrides?.[iso] && (
+                                        <button type="button" onClick={() => setTimeFor(iso, '')} className="rounded px-1 text-primary hover:bg-primary/10">
+                                          {t('admin.courses.builder.resetTime', 'Back to {time}').replace('{time}', form.start_time)}
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
-                              </div>
-                            </li>
-                          ))}
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSkip(iso)}
+                                  className={`min-h-[32px] rounded-md px-2 text-xs font-semibold ${off ? 'text-primary hover:bg-primary/10' : 'text-muted-foreground hover:bg-muted hover:text-red-600'}`}
+                                  aria-label={off ? t('admin.courses.builder.restoreDay', 'Restore') : t('admin.courses.builder.skipDay', 'Skip')}
+                                  title={off ? t('admin.courses.builder.restoreDay', 'Restore') : t('admin.courses.builder.skipDay', 'Skip')}
+                                >
+                                  {off ? t('admin.courses.builder.restoreDay', 'Restore') : <X className="h-4 w-4" aria-hidden />}
+                                </button>
+                              </li>
+                            );
+                          })}
                         </ol>
                       </>
                     )}
@@ -414,117 +566,142 @@ export function SeriesWizard({
             )}
 
             {step === 'meeting' && (
-              <div className="space-y-4">
-                <SwitchRow
-                  title={t('lms.lesson.bulk_meeting_title', 'Create video meetings')}
-                  hint={t('lms.lesson.meeting_integration_desc', 'Create a video meeting automatically for this lesson')}
-                  checked={form.create_meeting}
-                  onChange={(checked) =>
-                    setForm({ create_meeting: checked, create_zoom: checked && form.meeting_platform === 'zoom', create_daily: checked && form.meeting_platform === 'daily' })
-                  }
-                />
-                {form.create_meeting && (
+              <div className="space-y-6">
+                <section className="space-y-2.5">
+                  <h3 className="text-[15px] font-bold">{t('admin.zoom.where', 'Where do you meet?')}</h3>
+                  <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label={t('admin.zoom.where', 'Where do you meet?')}>
+                    {placeCards.map((c) => (
+                      <button
+                        key={c.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={place === c.value}
+                        onClick={() => pickPlace(c.value)}
+                        className={`flex min-h-[96px] flex-col items-start gap-1.5 rounded-xl border p-3 text-start ${
+                          place === c.value ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border bg-card hover:bg-muted'
+                        }`}
+                      >
+                        <span className={`grid h-9 w-9 place-items-center rounded-lg ${c.iconClass}`} aria-hidden>
+                          {c.value === 'none' ? <VideoOff className="h-4 w-4" /> : <Video className="h-4 w-4" />}
+                        </span>
+                        <span className="text-sm font-bold">{c.title}</span>
+                        <span className="text-xs text-muted-foreground">{c.hint}</span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                {place === 'daily' && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="daily-pattern">{t('lms.lesson.daily_room_pattern_label', 'Room Name Pattern')} *</Label>
+                    <Input id="daily-pattern" value={form.daily_room_pattern} onChange={(e) => setForm({ daily_room_pattern: e.target.value })} />
+                    <TokenInserter
+                      tokens={lessonTokens}
+                      onInsertToken={(token) => insertToken(form.daily_room_pattern, token, (v) => setForm({ daily_room_pattern: v }))}
+                      direction={direction}
+                      isRtl={isRtl}
+                      t={t}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {t('lms.lesson.daily_room_name_help', 'This will be used to identify the room (only Latin characters, numbers, and hyphens)')}
+                    </p>
+                  </div>
+                )}
+
+                {place === 'zoom' && (
                   <>
-                    <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('lms.lesson.meeting_platform_label', 'Meeting Platform')}>
-                      {(['zoom', 'daily'] as const).map((p) => (
-                        <button
-                          key={p}
-                          type="button"
-                          role="radio"
-                          aria-checked={form.meeting_platform === p}
-                          onClick={() => setForm({ meeting_platform: p, create_zoom: p === 'zoom', create_daily: p === 'daily' })}
-                          className={`flex min-h-[64px] items-center gap-3 rounded-xl border p-3 text-start text-sm font-bold ${
-                            form.meeting_platform === p ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border bg-card hover:bg-muted'
-                          }`}
-                        >
-                          <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg text-white ${p === 'zoom' ? 'bg-blue-600' : 'bg-slate-700'}`} aria-hidden>
-                            <Video className="h-4 w-4" />
-                          </span>
-                          {p === 'zoom' ? t('lms.lesson.platform_zoom', 'Zoom') : t('lms.lesson.platform_daily', 'Daily.co')}
-                        </button>
-                      ))}
-                    </div>
-                    {form.meeting_platform === 'daily' ? (
-                      <div className="space-y-1.5">
-                        <Label htmlFor="daily-pattern">{t('lms.lesson.daily_room_pattern_label', 'Room Name Pattern')} *</Label>
-                        <Input id="daily-pattern" value={form.daily_room_pattern} onChange={(e) => setForm({ daily_room_pattern: e.target.value })} />
-                        <TokenInserter
-                          tokens={lessonTokens}
-                          onInsertToken={(token) => insertToken(form.daily_room_pattern, token, (v) => setForm({ daily_room_pattern: v }))}
-                          direction={direction}
-                          isRtl={isRtl}
-                          t={t}
-                        />
-                        <p className="text-xs text-muted-foreground">
-                          {t('lms.lesson.daily_room_name_help', 'This will be used to identify the room (only Latin characters, numbers, and hyphens)')}
-                        </p>
+                    <section className="space-y-2.5">
+                      <h3 className="text-[15px] font-bold">{t('admin.zoom.linkTitle', 'Link for clients')}</h3>
+                      <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label={t('admin.zoom.linkTitle', 'Link for clients')}>
+                        {([true, false] as const).map((one) => (
+                          <button
+                            key={String(one)}
+                            type="button"
+                            role="radio"
+                            aria-checked={form.zoom_recurring === one}
+                            onClick={() => setForm({ zoom_recurring: one, ...(zoomEdited ? {} : { zoom_topic_pattern: zoomDefault(one) }) })}
+                            className={`flex flex-col items-start gap-2 rounded-xl border p-3 text-start ${
+                              form.zoom_recurring === one ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border bg-card hover:bg-muted'
+                            }`}
+                          >
+                            <span className="flex h-11 w-full items-center gap-1.5 rounded-lg border border-border bg-background px-2.5" aria-hidden>
+                              {one ? (
+                                <>
+                                  <span className="rounded bg-primary px-1.5 py-0.5 text-[11px] font-bold text-primary-foreground">{t('admin.zoom.link', 'Link')}</span>
+                                  <span className="h-0.5 flex-1 bg-primary/40" />
+                                  {[0, 1, 2, 3].map((k) => <span key={k} className="h-3 w-3 rounded-full bg-primary" />)}
+                                </>
+                              ) : (
+                                [1, 2, 3, 4].map((k) => (
+                                  <span key={k} className="flex-1 rounded bg-primary/10 py-0.5 text-center text-[11px] font-bold text-primary">
+                                    {t('admin.zoom.link', 'Link')} {k}
+                                  </span>
+                                ))
+                              )}
+                            </span>
+                            <span className="text-sm font-bold">
+                              {one ? t('admin.zoom.oneLink', 'One link for the whole series') : t('admin.zoom.linkEach', 'A separate link for each lesson')}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {one
+                                ? t('admin.zoom.oneLinkHint', 'The same link every time. Each recording reaches its own lesson.')
+                                : t('admin.zoom.linkEachHint', 'Each lesson gets its own meeting, with its full name.')}
+                            </span>
+                          </button>
+                        ))}
                       </div>
-                    ) : (
-                      <>
-                        <div className="space-y-1.5">
-                          <Label htmlFor="zoom-pattern">{t('lms.lesson.zoom_pattern_label', 'Zoom Meeting Name Pattern')} *</Label>
-                          <Input id="zoom-pattern" value={form.zoom_topic_pattern} onChange={(e) => setForm({ zoom_topic_pattern: e.target.value })} />
-                          <TokenInserter
-                            tokens={zoomTokens}
-                            onInsertToken={(token) => insertToken(form.zoom_topic_pattern, token, (v) => setForm({ zoom_topic_pattern: v }))}
-                            direction={direction}
-                            isRtl={isRtl}
-                            t={t}
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label htmlFor="zoom-agenda-series">{t('lms.lesson.zoom_agenda_label', 'Zoom Meeting Agenda (Optional)')}</Label>
-                          <Textarea id="zoom-agenda-series" rows={2} value={form.zoom_agenda} onChange={(e) => setForm({ zoom_agenda: e.target.value })} />
-                        </div>
-                        <SwitchRow
-                          title={t('lms.lesson.zoom_recurring_label', 'Create as recurring Zoom meeting')}
-                          hint={t('lms.lesson.zoom_recurring_help', 'One Zoom link for the whole series')}
-                          checked={form.zoom_recurring}
-                          onChange={(v) => setForm({ zoom_recurring: v })}
-                        />
-                        <button
-                          type="button"
-                          aria-expanded={advancedOpen}
-                          onClick={() => setAdvancedOpen((v) => !v)}
-                          className="inline-flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-card px-4 text-sm font-semibold hover:bg-muted"
-                        >
-                          {t('admin.courses.builder.zoomAdvanced', 'Advanced Zoom settings (passcode, waiting room, recording)')}
-                          <ChevronDown className={`h-4 w-4 transition-transform ${advancedOpen ? 'rotate-180' : ''}`} aria-hidden />
-                        </button>
-                        {advancedOpen && (
-                          <ZoomSettingsPanel
-                            settings={form as unknown as ZoomSettings}
-                            onChange={(patch) => setForm(patch as Partial<BulkLessonFormState>)}
-                            t={t}
-                            isRtl={isRtl}
-                            direction={direction}
-                          />
-                        )}
-                      </>
-                    )}
+                    </section>
+
+                    <section className="space-y-1.5">
+                      <h3 className="text-[15px] font-bold">
+                        <label htmlFor="zoom-pattern">{t('admin.courses.builder.zoomSeriesName', 'Zoom meeting name')} *</label>
+                      </h3>
+                      {form.zoom_recurring && (
+                        <p className="text-xs text-muted-foreground">
+                          {t('admin.courses.builder.zoomSeriesNameHelp', 'A recurring meeting has one name in Zoom for all its sessions, so the lesson number and date aren’t part of it.')}
+                        </p>
+                      )}
+                      <Input id="zoom-pattern" dir="auto" value={shown(form.zoom_topic_pattern)} onChange={(e) => { setZoomEdited(true); setForm({ zoom_topic_pattern: stored(e.target.value) }); }} />
+                      <TokenInserter
+                        tokens={form.zoom_recurring ? seriesZoomTokens : zoomTokens}
+                        onInsertToken={(token) => insertToken(form.zoom_topic_pattern, token, (v) => { setZoomEdited(true); setForm({ zoom_topic_pattern: v }); })}
+                        direction={direction}
+                        isRtl={isRtl}
+                        t={t}
+                      />
+                      {zoomExample && (
+                        <p className="rounded-lg bg-primary/5 px-3 py-2 text-[13px]" dir="auto">
+                          {t('admin.zoom.nameExample', 'In Zoom: {name}').replace('{name}', zoomExample)}
+                        </p>
+                      )}
+                      <Label htmlFor="zoom-agenda-series" className="block pt-2">
+                        {t('admin.zoom.agenda', 'Description in the invitation')} <span className="font-normal text-muted-foreground">{t('admin.zoom.optional', '(optional)')}</span>
+                      </Label>
+                      <Textarea id="zoom-agenda-series" rows={2} value={form.zoom_agenda} onChange={(e) => setForm({ zoom_agenda: e.target.value })} />
+                    </section>
+
+                    <ZoomMeetingSettings settings={form as unknown as ZoomSettings} onChange={(patch) => setForm(patch as Partial<BulkLessonFormState>)} t={t} />
                   </>
                 )}
-                <SwitchRow
-                  title={t('lms.lesson.publish_title', 'Publish Lessons')}
-                  hint={t('lms.lesson.publish_desc', 'Make lessons visible to clients immediately')}
-                  checked={form.is_published}
-                  onChange={(v) => setForm({ is_published: v })}
-                />
-                <p className="rounded-lg bg-primary/5 px-3 py-2 text-sm">
-                  {t('lms.lesson.preview_text', 'This will create {count} lessons {pattern} starting from {date} at {time}{meeting}')
-                    .replace('{count}', String(count || 0))
-                    .replace('{pattern}', weekly ? t('lms.lesson.preview_weekly', 'weekly') : t('lms.lesson.preview_daily', 'daily'))
-                    .replace('{date}', days[0] ? dayLabel(days[0]) : form.start_date)
-                    .replace('{time}', form.start_time)
-                    .replace(
-                      '{meeting}',
-                      form.create_meeting
-                        ? form.meeting_platform === 'daily'
-                          ? t('lms.lesson.preview_with_daily', ', each with a Daily.co room')
-                          : t('lms.lesson.preview_with_zoom', ', each with a Zoom meeting')
-                        : '',
-                    )}
-                </p>
+
+                <div className="overflow-hidden rounded-xl border border-border">
+                  <OnOffRow
+                    title={t('admin.zoom.publishNow', 'Publish to clients now')}
+                    hint={t('admin.zoom.publishHint', 'Off: the lessons are saved as drafts that only admins see')}
+                    checked={form.is_published}
+                    onChange={(v) => setForm({ is_published: v })}
+                    t={t}
+                  />
+                </div>
+
+                <section className="space-y-2 rounded-xl bg-primary/5 p-3.5">
+                  <h3 className="text-sm font-bold text-primary">{t('admin.zoom.summary', 'What will be created')}</h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {summary.map((chip) => (
+                      <span key={chip} className="rounded-full bg-card px-2.5 py-1 text-[13px]">{chip}</span>
+                    ))}
+                  </div>
+                </section>
                 {problemNote}
               </div>
             )}

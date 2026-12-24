@@ -1,15 +1,16 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { BookOpen, CheckCircle, ChevronDown, ExternalLink, Loader2, Pencil, Plus, RefreshCw, Trash2, Undo2, Video, X } from 'lucide-react';
+import { BookOpen, CheckCircle, ExternalLink, Loader2, Pencil, Plus, RefreshCw, Trash2, Undo2, Video, X } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import TokenInserter, { type Token } from '@/components/ui/token-inserter';
-import { ZoomSettingsPanel, type ZoomSettings } from '@/components/admin/lms/ZoomSettingsPanel';
+import type { ZoomSettings } from '@/components/admin/lms/ZoomSettingsPanel';
+import { ZoomMeetingSettings } from './ZoomMeetingSettings';
 import { DurationPicker, Segmented, SwitchRow, TimezonePicker } from './pickers';
-import { InlineConfirm } from './SidePanel';
+import { InlineConfirm, ZoomAlsoDelete } from './SidePanel';
 import { meetingOf, type BuilderLesson, type Translate } from './types';
 import { RecordingFields, type RecordingFormState } from './RecordingFields';
 
@@ -59,6 +60,7 @@ export function LessonPanel({
   saving,
   onSave,
   onDelete,
+  sharedMeeting,
   deleting,
   onOpenMeeting,
   onSyncRecording,
@@ -84,7 +86,9 @@ export function LessonPanel({
   saving: boolean;
   onSave: () => void;
   /** Called after "Yes, delete" inside the panel. */
-  onDelete: (lessonId: string) => void;
+  onDelete: (lessonId: string, deleteZoom: boolean) => void;
+  /** This lesson is one session of a Zoom meeting other lessons share. */
+  sharedMeeting?: boolean;
   deleting: boolean;
   onOpenMeeting: (lessonId: string) => void;
   onSyncRecording: (lessonId: string) => void;
@@ -102,8 +106,13 @@ export function LessonPanel({
 }) {
   const isRtl = direction === 'rtl';
   const locale = isRtl ? 'he-IL' : 'en-US';
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [askDelete, setAskDelete] = useState(false);
+  // Codes show by their Hebrew names ({מספר}) so Hebrew text keeps its word
+  // order; they're saved as the codes filled in on save ({n}).
+  const codeNames = zoomTokens.map((tk) => [tk.key, `{${t(tk.labelKey ?? '', tk.label)}}`] as const);
+  const shown = (text: string) => codeNames.reduce((s, [code, name]) => s.split(code).join(name), text);
+  const stored = (text: string) => codeNames.reduce((s, [code, name]) => s.split(name).join(code), text);
+  const [deleteZoom, setDeleteZoom] = useState(true);
   const lesson = editingLesson;
   const meeting = lesson ? meetingOf(lesson) : null;
   const topics = lesson?.lesson_topics?.length ?? 0;
@@ -329,7 +338,7 @@ export function LessonPanel({
         <header className="relative shrink-0 border-b border-border bg-primary/[0.04] px-6 pb-4 pt-5">
           <p className="pe-24 text-[13.5px] font-semibold text-muted-foreground">{statusLine}</p>
           <SheetTitle className="mt-1 pe-24 text-[23px] font-extrabold leading-tight [font-family:inherit] [overflow-wrap:anywhere]">
-            {lesson ? form.title || lesson.title : t('lms.lesson.add_lesson', 'Add Lesson')}
+            {lesson ? shown(form.title) || lesson.title : t('lms.lesson.add_lesson', 'Add Lesson')}
           </SheetTitle>
           <SheetDescription className="sr-only">{t('lms.lesson.create_description', 'Fill in the lesson details')}</SheetDescription>
           <div className="absolute end-3 top-3 flex gap-1">
@@ -375,11 +384,13 @@ export function LessonPanel({
               cancelLabel={t('common.cancel', 'Cancel')}
               onConfirm={() => {
                 setAskDelete(false);
-                onDelete(lesson.id);
+                onDelete(lesson.id, deleteZoom);
               }}
               onCancel={() => setAskDelete(false)}
               busy={deleting}
-            />
+            >
+              {meeting === 'zoom' && <ZoomAlsoDelete checked={deleteZoom} onChange={setDeleteZoom} shared={!!sharedMeeting} t={t} />}
+            </InlineConfirm>
           )}
           {error && (
             <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
@@ -392,10 +403,18 @@ export function LessonPanel({
               <Label htmlFor="lesson-title">{t('lms.lesson.title_label', 'Lesson Title')} *</Label>
               <Input
                 id="lesson-title"
-                value={form.title}
-                onChange={(e) => setForm({ title: e.target.value })}
+                dir="auto"
+                value={shown(form.title)}
+                onChange={(e) => setForm({ title: stored(e.target.value) })}
                 placeholder={t('lms.lesson.title_placeholder', 'e.g., Introduction to Parenting')}
                 aria-invalid={!!error && !form.title.trim()}
+              />
+              <TokenInserter
+                tokens={lessonTokens}
+                onInsertToken={(token) => insertToken(form.title, token, (v) => setForm({ title: v }))}
+                direction={direction}
+                isRtl={isRtl}
+                t={t}
               />
             </div>
             <div className="space-y-1.5">
@@ -565,8 +584,9 @@ export function LessonPanel({
                           <Label htmlFor="zoom-topic">{t('lms.lesson.zoom_topic_label', 'Zoom Meeting Topic')} *</Label>
                           <Input
                             id="zoom-topic"
-                            value={form.zoom_topic}
-                            onChange={(e) => setForm({ zoom_topic: e.target.value })}
+                            dir="auto"
+                            value={shown(form.zoom_topic)}
+                            onChange={(e) => setForm({ zoom_topic: stored(e.target.value) })}
                             placeholder={t('lms.lesson.zoom_topic_placeholder', 'e.g., Introduction to Parenting - Session 1')}
                           />
                           <TokenInserter
@@ -588,16 +608,7 @@ export function LessonPanel({
                             placeholder={t('lms.lesson.zoom_agenda_placeholder', 'e.g., Today we will cover basic parenting techniques...')}
                           />
                         </div>
-                        <button
-                          type="button"
-                          aria-expanded={advancedOpen}
-                          onClick={() => setAdvancedOpen((v) => !v)}
-                          className={`${button} w-full justify-between border-dashed`}
-                        >
-                          {t('admin.courses.builder.zoomAdvanced', 'Advanced Zoom settings (passcode, waiting room, recording)')}
-                          <ChevronDown className={`h-4 w-4 transition-transform ${advancedOpen ? 'rotate-180' : ''}`} aria-hidden />
-                        </button>
-                        {advancedOpen && <ZoomSettingsPanel settings={form} onChange={(patch) => setForm(patch)} t={t} isRtl={isRtl} direction={direction} />}
+                        <ZoomMeetingSettings settings={form} onChange={(patch) => setForm(patch)} t={t} />
                       </>
                     )}
                   </>
