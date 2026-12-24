@@ -131,17 +131,28 @@ export function ProductWizard({ product, onSave, t }: {
   const [subscriptionPlans, setSubscriptionPlans] = useState<Map<string, { amount: number | null; frequency: string }>>(new Map());
   // Per-session plans (id -> price per session): a product on one costs its sessions × that price.
   const [sessionPlans, setSessionPlans] = useState<Map<string, number>>(new Map());
+  // Read again when the admin comes back to this tab, so a plan price changed
+  // on the Payment plans page shows here without leaving the product.
   useEffect(() => {
-    void fetch('/api/admin/payments/plans')
-      .then((r) => r.json())
-      .then((plans: any[]) => {
-        const list = Array.isArray(plans) ? plans : [];
-        setSubscriptionPlans(
-          new Map(list.filter((p) => p.plan_type === 'subscription').map((p) => [p.id, { amount: Number(p.subscription_amount) > 0 ? Number(p.subscription_amount) : null, frequency: p.subscription_frequency || 'monthly' }])),
-        );
-        setSessionPlans(new Map(list.filter((p) => p.plan_type === 'per_session' && Number(p.session_amount) > 0).map((p) => [p.id, Number(p.session_amount)])));
-      })
-      .catch(() => undefined);
+    const loadPlans = () =>
+      void fetch('/api/admin/payments/plans', { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((plans: any[]) => {
+          const list = Array.isArray(plans) ? plans : [];
+          setSubscriptionPlans(
+            new Map(list.filter((p) => p.plan_type === 'subscription').map((p) => [p.id, { amount: Number(p.subscription_amount) > 0 ? Number(p.subscription_amount) : null, frequency: p.subscription_frequency || 'monthly' }])),
+          );
+          setSessionPlans(new Map(list.filter((p) => p.plan_type === 'per_session' && Number(p.session_amount) > 0).map((p) => [p.id, Number(p.session_amount)])));
+        })
+        .catch(() => undefined);
+    loadPlans();
+    const onVisible = () => document.visibilityState === 'visible' && loadPlans();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
   }, []);
 
   // Error states for inline display
@@ -150,6 +161,8 @@ export function ProductWizard({ product, onSave, t }: {
 
   // Submitting state
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Counts saves, so the membership price box reads the saved price again.
+  const [saveCount, setSaveCount] = useState(0);
 
   // Enrollment stats for warning
   const [enrollmentStats, setEnrollmentStats] = useState<{
@@ -530,6 +543,7 @@ export function ProductWizard({ product, onSave, t }: {
       const ok = await onSave(cleanedData);
       if (ok) setInitialData(formData);
       if (ok) setInitialConfigMode(configMode);
+      if (ok) setSaveCount((n) => n + 1);
     } finally {
       setIsSubmitting(false);
     }
@@ -1080,7 +1094,7 @@ export function ProductWizard({ product, onSave, t }: {
           {/* Memberships: a future price (new product) or the scheduled changes (existing product) */}
           {isSubscription &&
             (product ? (
-              <SubscriptionPriceSection productId={product.id} />
+              <SubscriptionPriceSection productId={product.id} refreshKey={`${saveCount}|${ownPricePlanId ? membershipPrice : ''}`} />
             ) : (
               <FuturePriceFields
                 draft={futurePrice}

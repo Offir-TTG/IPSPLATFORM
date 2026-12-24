@@ -59,7 +59,7 @@ function AppliesPicture({ all }: { all: boolean }) {
  * change (with who it applies to and when members are told), and "Change
  * price". Renders nothing for products that aren't memberships.
  */
-export function SubscriptionPriceSection({ productId }: { productId: string }) {
+export function SubscriptionPriceSection({ productId, refreshKey }: { productId: string; refreshKey?: unknown }) {
   const { t, language, direction } = useAdminLanguage();
   const { toast } = useToast();
   const locale = language === 'he' ? 'he-IL' : 'en-US';
@@ -80,17 +80,37 @@ export function SubscriptionPriceSection({ productId }: { productId: string }) {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/admin/products/${productId}/price-changes`);
+      const res = await fetch(`/api/admin/products/${productId}/price-changes`, { cache: 'no-store' });
       const json = await res.json();
       setData(json.success ? json.data : null);
     } catch {
-      setData(null);
+      // Keep what is shown; a failed refresh shouldn't hide the section.
     }
   }, [productId]);
 
   useEffect(() => {
     setData(null);
     void load();
+  }, [load]);
+
+  // Read again when the price changes on the page (refreshKey) or the admin
+  // comes back to this tab, e.g. after changing the plan price elsewhere.
+  const firstKey = useRef(true);
+  useEffect(() => {
+    if (firstKey.current) {
+      firstKey.current = false;
+      return;
+    }
+    void load();
+  }, [refreshKey, load]);
+  useEffect(() => {
+    const onVisible = () => document.visibilityState === 'visible' && void load();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
   }, [load]);
 
   const money = (n: number) => {

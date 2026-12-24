@@ -197,6 +197,7 @@ export async function POST(
       subject: renderedEmail.subject,
       html: renderedEmail.bodyHtml,
       text: renderedEmail.bodyText,
+      tenantId: tenant.id, // the email settings are saved per tenant
     });
     // In Communications > Send log, as a system message.
     const { logDirectEmail } = await import('@/lib/messaging/deliver');
