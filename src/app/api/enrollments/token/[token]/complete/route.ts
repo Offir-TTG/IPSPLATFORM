@@ -451,9 +451,12 @@ export async function POST(
 
       console.log('[Enrollment Complete] Created user profile and added to tenant_users:', newAuthData.user.id);
 
-      // NOW sign in the user to get a session for auto-login
-      // This happens AFTER all database writes that require admin privileges
-      const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
+      // Sign in the user to get a session for auto-login, on a client of
+      // its own: signing in on `supabase` would make every later write in
+      // this route run as the new user instead of the server, and the
+      // writes only the server may make (the website's outbox events: the
+      // purchase, its CRM tags, "customer") would then be refused.
+      const { data: signInData, error: signInError } = await createAdminClient().auth.signInWithPassword({
         email: profileData.email,
         password: password
       });
