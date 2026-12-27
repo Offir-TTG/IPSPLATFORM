@@ -4,7 +4,6 @@ export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
 import {
-  Activity,
   Building2,
   ChevronLeft,
   ChevronRight,
@@ -40,14 +39,13 @@ const ICONS: Record<SettingsPageId, LucideIcon> = {
   integrations: Plug,
   navigation: Navigation,
   emails: Mail,
-  crons: Activity,
 };
 
 const GROUPS: Array<{ key: string; fallback: string; pages: SettingsPageId[] }> = [
   { key: 'admin.settingsHub.group.organization', fallback: 'Your organization', pages: ['organization', 'theme', 'loginPage'] },
   { key: 'admin.settingsHub.group.language', fallback: 'Language', pages: ['languages', 'translations'] },
   { key: 'admin.settingsHub.group.platform', fallback: 'Platform', pages: ['platform', 'features', 'integrations'] },
-  { key: 'admin.settingsHub.group.system', fallback: 'Menu, emails and system', pages: ['navigation', 'emails', 'crons'] },
+  { key: 'admin.settingsHub.group.system', fallback: 'Menu, emails and system', pages: ['navigation', 'emails'] },
 ];
 
 function Card({ id }: { id: SettingsPageId }) {

@@ -33,7 +33,6 @@ import {
   Award,
   Building2,
   Bell,
-  Activity,
   PanelLeftClose,
   PanelLeft,
   Baby, HeartHandshake, Zap, Home as HomeIcon, Send, List as ListIcon, AlertTriangle, Settings2, Package } from 'lucide-react';
@@ -274,7 +273,6 @@ function AdminFrame({ children }: AdminLayoutProps) {
     'integrations': Plug,
     'navigation': Navigation,
     'emails': Mail,
-    'crons': Activity,
     'payments': CreditCard,
     'audit': Shield,
     'notifications': Bell,
@@ -313,7 +311,6 @@ function AdminFrame({ children }: AdminLayoutProps) {
     'integrations': 'admin.nav.integrations',
     'navigation': 'admin.nav.navigation',
     'emails': 'admin.nav.emails',
-    'crons': 'admin.nav.crons',
     'payments': 'admin.nav.payments',
     'audit': 'admin.nav.audit',
     'notifications': 'admin.nav.notifications',

@@ -88,7 +88,6 @@ export async function GET(request: NextRequest) {
       coachingRes,
       paymentsRes,
       integrationsRes,
-      cronRes,
     ] = await Promise.all([
       db.from('payment_schedules')
         .select('id, enrollment_id, amount, status, scheduled_date, paid_date, updated_at')
@@ -140,7 +139,6 @@ export async function GET(request: NextRequest) {
         .order('paid_at', { ascending: false })
         .limit(6),
       db.from('integrations').select('integration_key, is_enabled, tenant_id').or(`tenant_id.eq.${tenantId},tenant_id.is.null`),
-      db.from('cron_runs').select('id, status').gte('started_at', dayAgo.toISOString()).neq('status', 'success'),
     ]);
 
     const schedules = schedulesRes.data ?? [];
@@ -421,7 +419,6 @@ export async function GET(request: NextRequest) {
       email: !enabled('resend') ? 'off' : sendingProblems > 0 ? 'problem' : 'ok',
       docusign: enabled('docusign') ? 'ok' : 'off',
       video: enabled('zoom', 'daily') ? 'ok' : 'off',
-      jobsFailed: (cronRes.data ?? []).length,
     };
 
     return NextResponse.json({

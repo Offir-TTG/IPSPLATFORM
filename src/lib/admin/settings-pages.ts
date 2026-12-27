@@ -14,8 +14,7 @@ export type SettingsPageId =
   | 'features'
   | 'integrations'
   | 'navigation'
-  | 'emails'
-  | 'crons';
+  | 'emails';
 
 export const SETTINGS_HOME = '/admin/settings';
 
@@ -92,13 +91,6 @@ export const SETTINGS_PAGES: Record<
     titleFallback: 'Emails',
     summaryKey: 'admin.settingsHub.emails',
     summaryFallback: 'Email templates, sending queue, schedules and results',
-  },
-  crons: {
-    href: '/admin/crons',
-    titleKey: 'admin.nav.crons',
-    titleFallback: 'Scheduled tasks',
-    summaryKey: 'admin.settingsHub.crons',
-    summaryFallback: 'The automatic jobs the platform runs, and whether they worked',
   },
 };
 

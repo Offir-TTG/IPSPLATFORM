@@ -22,14 +22,7 @@ export async function GET(request: NextRequest) {
   if (!process.env.CRON_SECRET || request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  return runCron('drain-outbox', async ({ dryRun }) => {
-    if (dryRun) {
-      // Read-only probe: just count what *would* have been picked. The
-      // drainer itself doesn't expose a dry-run knob, so we skip
-      // entirely and let ops verify via the cron_runs row that the
-      // wrapper is firing.
-      return { ok: true, dry_run: true, picked: 0, delivered: 0 };
-    }
+  return runCron('drain-outbox', async () => {
     const result = await drainOutbox();
     return { ok: true, ...result };
   });

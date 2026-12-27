@@ -64,7 +64,7 @@ interface Stats {
   };
   programs: Array<{ id: string; name: string; max: number | null; students: number }>;
   activity: Array<{ kind: 'paid' | 'enrolled' | 'request' | 'failed'; at: string; who: string; amount: number; what: string }>;
-  health: { stripe: string; email: string; docusign: string; video: string; jobsFailed: number };
+  health: { stripe: string; email: string; docusign: string; video: string };
 }
 
 const TONE: Record<Tone, { box: string; pill: string }> = {
@@ -619,20 +619,6 @@ export default function AdminDashboardPage() {
                   )}
                 </li>
               ))}
-              <li className="flex items-center gap-3 py-3">
-                <span
-                  className={`h-2.5 w-2.5 shrink-0 rounded-full ${stats.health.jobsFailed ? 'bg-amber-600' : 'bg-green-600'}`}
-                  aria-hidden
-                />
-                <span className="flex-1 text-sm">{t('admin.dashboard.health.jobs', 'Automatic jobs')}</span>
-                {stats.health.jobsFailed ? (
-                  <Link href="/admin/crons" className="text-sm font-semibold text-amber-800 hover:underline dark:text-amber-300">
-                    {fill(t('admin.dashboard.health.jobsFailed', '{n} failed · see'), { n: stats.health.jobsFailed })}
-                  </Link>
-                ) : (
-                  <span className="text-sm font-semibold text-green-700 dark:text-green-400">{t('admin.dashboard.health.ok', 'Working')}</span>
-                )}
-              </li>
             </ul>
           </section>
         </div>
