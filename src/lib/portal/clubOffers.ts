@@ -104,7 +104,8 @@ export async function loadClubOffers(userId: string, accessibleCourseIds: Iterab
     const own = planSubscriptionAmount(plan);
     const mine = changes.filter((c) => c.product_id === p.id);
     const price = priceForNewMember(own ?? (Number(p.price) || 0), mine, plan?.id ?? null, own !== null);
-    const next = upcomingChange(mine, plan?.id ?? null, own !== null);
+    // A change to the price they'd pay anyway (it only moves earlier members) isn't news to them.
+    const next = upcomingChange(mine.filter((c) => Number(c.new_amount) !== price), plan?.id ?? null, own !== null);
     const per = isYearly(plan?.subscription_frequency) ? 'לשנה' : 'לחודש';
     // Only a single listed plan is attached (the plan endpoint accepts the product's listed plans).
     const listed = [...new Set([p.default_payment_plan_id, ...(p.alternative_payment_plan_ids ?? [])].filter(Boolean))];

@@ -146,10 +146,17 @@ export async function upcomingForBuyers(
   if (changes.length === 0) return out;
   const planIds = [...new Set(products.map((p) => p.default_payment_plan_id).filter(Boolean))] as string[];
   const { data: plans } = planIds.length ? await db.from('payment_plans').select('id, subscription_amount').in('id', planIds) : { data: [] as any[] };
-  const ownPrice = new Set((plans || []).filter((p: any) => Number(p.subscription_amount) > 0).map((p: any) => p.id));
+  const ownPrice = new Map<string, number>((plans || []).filter((p: any) => Number(p.subscription_amount) > 0).map((p: any) => [p.id, Number(p.subscription_amount)]));
+  const { data: prices } = await db.from('products').select('id, price').in('id', products.map((p) => p.id));
+  const productPrice = new Map<string, number>((prices || []).map((p: any) => [p.id, Number(p.price) || 0]));
   for (const p of products) {
     const planId = p.default_payment_plan_id ?? null;
-    const next = upcomingChange(changes.filter((c) => c.product_id === p.id), planId, !!planId && ownPrice.has(planId));
+    const hasOwn = !!planId && ownPrice.has(planId);
+    const mine = changes.filter((c) => c.product_id === p.id);
+    // Skip changes to the price a buyer already pays today, e.g. a change that
+    // only moves earlier members up to it. "From {date}: same price" would confuse.
+    const payNow = priceForNewMember(hasOwn ? (ownPrice.get(planId as string) as number) : productPrice.get(p.id) ?? 0, mine, planId, hasOwn);
+    const next = upcomingChange(mine.filter((c) => Number(c.new_amount) !== payNow), planId, hasOwn);
     if (next) out.set(p.id, { amount: Number(next.new_amount), effective_date: next.effective_date });
   }
   return out;
