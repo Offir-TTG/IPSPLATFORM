@@ -366,7 +366,7 @@ export default function EnrollmentsPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-5 p-4 md:p-6" dir={direction}>
+      <div className="w-full space-y-5 p-4 md:p-6" dir={direction}>
         <PageTitle
           icon={GraduationCap}
           title={t('admin.enrollments.title', 'Enrollments')}
@@ -575,6 +575,9 @@ export default function EnrollmentsPage() {
                       <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
                         <span className={`block h-full rounded-full ${payTone.bar}`} style={{ width: `${pct}%` }} />
                       </span>
+                      {e.discount && (
+                        <span className="mt-1 block truncate text-[12px] font-semibold text-green-700 dark:text-green-400">{f.discountText(e)}</span>
+                      )}
                     </span>
                   ) : (
                     <span className="text-muted-foreground">{t('admin.enrollments.paymentPlan.free', 'Free')}</span>

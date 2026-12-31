@@ -373,7 +373,7 @@ export default function TranslationsPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-6">
+      <div className="w-full space-y-6">
         {/* Header */}
         <div>
           <h1 style={{

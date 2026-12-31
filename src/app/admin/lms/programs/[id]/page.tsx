@@ -177,7 +177,7 @@ export default function ProgramDetailPage() {
   if (loading) {
     return (
       <AdminLayout>
-        <div className="max-w-6xl space-y-5 p-4 md:p-6" dir={direction} aria-busy="true">
+        <div className="w-full space-y-5 p-4 md:p-6" dir={direction} aria-busy="true">
           <div className="h-5 w-32 animate-pulse rounded bg-muted" />
           <div className="flex items-center gap-4 rounded-2xl border border-border bg-card p-4">
             <span className="h-20 w-28 animate-pulse rounded-xl bg-muted" />
@@ -194,7 +194,7 @@ export default function ProgramDetailPage() {
   if (notFound || !program) {
     return (
       <AdminLayout>
-        <div className="max-w-6xl space-y-5 p-4 md:p-6" dir={direction}>
+        <div className="w-full space-y-5 p-4 md:p-6" dir={direction}>
           {backLink}
           <div className="rounded-2xl border border-border bg-card">
             <ListState
@@ -225,7 +225,7 @@ export default function ProgramDetailPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-5 p-4 md:p-6" dir={direction}>
+      <div className="w-full space-y-5 p-4 md:p-6" dir={direction}>
         {backLink}
 
         {/* Header */}

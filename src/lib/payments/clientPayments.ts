@@ -8,6 +8,7 @@ import { getStripeClient } from './getStripeClient';
 import { nextChargeable, periodStart, recordInvoicePaid, refreshEnrollmentTotals, type ScheduleRow } from './dueSchedules';
 import { addPeriod, createScheduledInvoice } from './invoiceService';
 import { planSubscriptionAmount } from './paymentEngine';
+import { chargeAmount, readDiscount } from './discount';
 import { loadPriceChanges, readMemberPrice, upcomingForMember } from './subscriptionPrice';
 import { closeUnpaidInvoice } from './refunds';
 import { hasEnded, isPausedAt, readSubscriptionDates, shiftPastPause } from './subscriptionState';
@@ -203,7 +204,11 @@ export async function getSubscriptionSummary(userId: string, enrollmentId: strin
   // them); after a plan switch, the new plan's price.
   const memberPrice = readMemberPrice((enrollment as any).subscription_price, currentPlanId);
   const samePlan = (latest.payment_plan_id ?? null) === currentPlanId;
-  const nextAmount = memberPrice?.amount ?? (samePlan ? Number(latest.amount) : currentPlan?.amount ?? Number(latest.amount));
+  const fullNext = memberPrice?.amount ?? (samePlan ? Number(latest.amount) : currentPlan?.amount ?? Number(latest.amount));
+  // A discount on every charge or the first N: the next charge's number.
+  const nextNumber = latestLive && latestLive.status !== 'paid' ? latestLive.payment_number : Number(rows?.[0]?.payment_number ?? 0) + 1;
+  const discount = readDiscount((enrollment as any).discount);
+  const nextAmount = discount ? chargeAmount(fullNext, discount, nextNumber) : fullNext;
 
   // A scheduled change for everyone that hasn't reached them yet.
   const { data: planRow } = currentPlanId
@@ -212,7 +217,7 @@ export async function getSubscriptionSummary(userId: string, enrollmentId: strin
   const upcoming = cancelled || dates.endsAt
     ? null
     : upcomingForMember(
-        memberPrice ?? { amount: nextAmount, plan_id: currentPlanId, set_at: String(latest.scheduled_date).slice(0, 10) },
+        memberPrice ?? { amount: fullNext, plan_id: currentPlanId, set_at: String(latest.scheduled_date).slice(0, 10) },
         await loadPriceChanges(supabase, [enrollment.product_id]),
         currentPlanId,
         planSubscriptionAmount(planRow) !== null,

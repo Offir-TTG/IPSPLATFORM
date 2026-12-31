@@ -12,6 +12,7 @@ import { productTypeLook } from '@/components/admin/products/ProductDrawer';
 import { BlockedNote, ChoiceCard, SaveBar, kitButton, saveBarText } from '@/components/admin/notifications/kit';
 import type { ProductType } from '@/types/product';
 import { ExistingEnrollmentNotice, readExistingEnrollment, type ExistingEnrollment } from './ExistingEnrollmentNotice';
+import { discountedAmount, saleDiscount, type Discount } from '@/lib/payments/discount';
 
 const STEPS = ['who', 'product', 'payment', 'review'] as const;
 type Step = (typeof STEPS)[number];
@@ -28,6 +29,9 @@ type ProductOption = {
   payment_start_date?: string | null;
   enrollment_invitation_template_key?: string | null;
   metadata?: Record<string, any> | null;
+  sale_price?: number | null;
+  sale_ends_at?: string | null;
+  sale_label?: string | null;
 };
 
 const today = () => new Date().toISOString().split('T')[0];
@@ -80,6 +84,11 @@ export function NewEnrollmentWizard() {
 
   // Payment and access
   const [waivePayment, setWaivePayment] = useState(false);
+  // A discount for this client only (the product's price doesn't change).
+  const [discountOn, setDiscountOn] = useState(false);
+  const [discountType, setDiscountType] = useState<'percent' | 'amount'>('percent');
+  const [discountValue, setDiscountValue] = useState('');
+  const [discountReason, setDiscountReason] = useState('');
   const [isParent, setIsParent] = useState(false);
   const [paymentStartDate, setPaymentStartDate] = useState('');
   const [expiryDate, setExpiryDate] = useState(inAWeek());
@@ -179,6 +188,16 @@ export function NewEnrollmentWizard() {
   const paidElsewhere = chosenProduct?.payment_model === 'external';
   // The product sends no invitation email: the link is made, and copied from the enrollment.
   const noInvitation = invitationOff(chosenProduct);
+  // A discount is possible when the client pays the price here.
+  const listPrice = Number(chosenProduct?.price) || 0;
+  const canDiscount = !!chosenProduct && !paidElsewhere && !['free', 'per_session'].includes(chosenProduct.payment_model ?? '') && listPrice > 0;
+  const givenDiscount: Discount | null =
+    canDiscount && !waivePayment && discountOn && Number(discountValue) > 0
+      ? { source: 'admin', type: discountType, value: Number(discountValue), original_amount: listPrice, charges: null }
+      : null;
+  // Without one, the product's sale price applies (when it is on).
+  const productSale = canDiscount && !waivePayment && !givenDiscount ? saleDiscount(chosenProduct as any) : null;
+  const finalPrice = discountedAmount(listPrice, givenDiscount ?? productSale);
 
   /** What's missing on one step, with the reason by each field. */
   const check = (s: Step): Record<string, string> => {
@@ -199,6 +218,12 @@ export function NewEnrollmentWizard() {
     if (s === 'product' && !selectedProduct) e.product = t('admin.enrollments.create.selectProductError', 'Please select a product');
     if (s === 'payment' && !paidElsewhere && paymentStartDate && paymentStartDate < today())
       e.paymentStartDate = t('admin.enrollments.wizard.errStartPast', 'The payment start date can\'t be before today.');
+    if (s === 'payment' && canDiscount && !waivePayment && discountOn) {
+      const v = Number(discountValue);
+      if (!(v > 0)) e.discount = t('admin.enrollments.wizard.errDiscount', 'Enter the discount (more than 0), or turn it off.');
+      else if (discountType === 'percent' && v > 100) e.discount = t('admin.enrollments.wizard.errDiscountPercent', 'A percent discount can be at most 100.');
+      else if (discountType === 'amount' && v > listPrice) e.discount = t('admin.enrollments.wizard.errDiscountAmount', 'The discount is more than the price.');
+    }
     return e;
   };
 
@@ -246,6 +271,7 @@ export function NewEnrollmentWizard() {
         waive_payment: paidElsewhere ? false : waivePayment,
         is_parent: isParent,
         payment_start_date: paidElsewhere ? null : paymentStartDate || null,
+        ...(givenDiscount ? { discount: { type: givenDiscount.type, value: givenDiscount.value, reason: discountReason.trim() || null } } : {}),
       };
       if (createNewUser) {
         payload.create_new_user = true;
@@ -554,6 +580,81 @@ export function NewEnrollmentWizard() {
                 onChange={setWaivePayment}
               />
             )}
+            {canDiscount && !waivePayment && (
+              <div className={`my-2 rounded-xl border p-3.5 ${discountOn ? 'border-primary bg-primary/[0.04]' : 'border-border'}`}>
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="m-0 font-bold">{t('admin.enrollments.wizard.discount', 'Discount for this client')}</p>
+                    <p className="m-0 mt-0.5 text-[13.5px] text-muted-foreground">
+                      {t('admin.enrollments.wizard.discountText', 'Only for this enrollment. The product\'s price doesn\'t change.')}
+                    </p>
+                  </div>
+                  <Switch checked={discountOn} onCheckedChange={setDiscountOn} aria-label={t('admin.enrollments.wizard.discount', 'Discount for this client')} className="mt-1 shrink-0" />
+                </div>
+                {discountOn && (
+                  <div className="mt-3 grid gap-3">
+                    <div>
+                      <span className="mb-1 block text-sm font-semibold">
+                        {t('admin.enrollments.wizard.discountAmount', 'How much')}
+                        <span className="text-red-600"> *</span>
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex shrink-0 overflow-hidden rounded-lg border border-border" role="group">
+                          {(['percent', 'amount'] as const).map((k) => (
+                            <button
+                              key={k}
+                              type="button"
+                              aria-pressed={discountType === k}
+                              onClick={() => setDiscountType(k)}
+                              className={`min-h-11 px-4 text-sm font-semibold ${discountType === k ? 'bg-primary text-primary-foreground' : 'bg-card text-foreground hover:bg-muted'}`}
+                            >
+                              {k === 'percent' ? t('admin.coupons.percent', 'Percent %') : `${t('admin.coupons.amount', 'Amount')} (${chosenProduct?.currency || 'USD'})`}
+                            </button>
+                          ))}
+                        </span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={discountValue}
+                          onChange={(e) => setDiscountValue(e.target.value)}
+                          aria-label={t('admin.enrollments.wizard.discountAmount', 'How much')}
+                          aria-invalid={!!errors.discount}
+                          className={`${field} w-32 ${fieldBorder('discount')}`}
+                        />
+                      </div>
+                      <FieldError text={errors.discount} />
+                    </div>
+                    <Field label={t('admin.enrollments.wizard.discountReason', 'Reason (optional, only the team sees it)')}>
+                      <input value={discountReason} maxLength={200} onChange={(e) => setDiscountReason(e.target.value)} className={`${field} border-border`} />
+                    </Field>
+                  </div>
+                )}
+                {(givenDiscount || productSale) && (
+                  <div className="mt-3 grid gap-1 rounded-lg bg-muted/50 px-3 py-2.5 text-sm">
+                    <div className="flex justify-between gap-3">
+                      <span>{t('admin.enrollments.wizard.productPrice', 'Product price')}</span>
+                      <s className="text-muted-foreground" dir="ltr">{money(listPrice, chosenProduct?.currency)}</s>
+                    </div>
+                    <div className="flex justify-between gap-3 text-green-700 dark:text-green-400">
+                      <span>
+                        {givenDiscount
+                          ? t('admin.enrollments.wizard.discount', 'Discount for this client')
+                          : productSale?.label || t('admin.enrollments.wizard.saleOn', 'The product\'s sale price')}
+                      </span>
+                      <span dir="ltr">−{money(listPrice - finalPrice, chosenProduct?.currency)}</span>
+                    </div>
+                    <div className="flex justify-between gap-3 font-bold">
+                      <span>{t('admin.enrollments.wizard.toPay', 'To pay')}</span>
+                      <span dir="ltr">{money(finalPrice, chosenProduct?.currency)}</span>
+                    </div>
+                    <span className="text-[12.5px] text-muted-foreground">
+                      {t('admin.enrollments.wizard.discountSchedule', 'A deposit and installments are worked out from the price after the discount. For a membership, every charge gets it.')}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
             <ToggleRow
               title={t('admin.enrollments.create.isParent', 'Parent Enrollment')}
               text={t(
@@ -609,6 +710,14 @@ export function NewEnrollmentWizard() {
               </SummaryLine>
               <SummaryLine label={t('admin.enrollments.wizard.stepPayment', 'Payment and access')} onChange={() => go('payment')} changeLabel={t('admin.enrollments.wizard.change', 'Change')}>
                 {paidElsewhere ? t('products.payment_model.external', 'Paid outside the portal') : waivePayment ? t('admin.enrollments.wizard.waived', 'Payment waived') : t('admin.enrollments.wizard.paymentFrom', 'Payments from {date}').replace('{date}', paymentStartDate ? longDate(paymentStartDate) : t('admin.enrollments.wizard.productDefault', 'the product\'s default'))}
+                {(givenDiscount || productSale) && (
+                  <>
+                    {' · '}
+                    <b dir="ltr">{money(finalPrice, chosenProduct?.currency)}</b>{' '}
+                    <s className="text-muted-foreground" dir="ltr">{money(listPrice, chosenProduct?.currency)}</s>
+                    {givenDiscount && discountReason.trim() ? ` (${discountReason.trim()})` : ''}
+                  </>
+                )}
                 {' · '}
                 {t('admin.enrollments.create.isParent', 'Parent Enrollment')}: {isParent ? t('admin.coaching.common.yes', 'Yes') : t('admin.coaching.common.no', 'No')}
                 {' · '}

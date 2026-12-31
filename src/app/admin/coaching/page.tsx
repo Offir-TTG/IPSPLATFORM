@@ -88,7 +88,7 @@ function PackagesInner() {
   const paged = usePagedList(shown, `${q}|${service}|${state}`);
 
   return (
-    <div className="max-w-6xl space-y-5 p-4 md:p-6" dir={direction}>
+    <div className="w-full space-y-5 p-4 md:p-6" dir={direction}>
       <CoachingHeader description={t('admin.coaching.packages.subtitle', 'ליווי הורי וליווי ילדים: חבילות מפגשים עם חוזה, שאלון פתיחה ותשלום.')} />
 
       <section aria-label={t('admin.coaching.packages.numbers', 'מספרים')} className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">

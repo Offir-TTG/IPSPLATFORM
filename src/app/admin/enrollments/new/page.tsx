@@ -13,7 +13,7 @@ export default function NewEnrollmentPage() {
   const { direction } = useAdminLanguage();
   return (
     <AdminLayout>
-      <div className="max-w-6xl p-4 md:p-6" dir={direction}>
+      <div className="w-full p-4 md:p-6" dir={direction}>
         <NewEnrollmentWizard />
       </div>
     </AdminLayout>

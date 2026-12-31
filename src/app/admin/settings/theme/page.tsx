@@ -373,7 +373,7 @@ export default function ThemeSettingsPage() {
   if (!theme) {
     return (
       <AdminLayout>
-        <div className="max-w-6xl">
+        <div className="w-full">
           <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4">
             <p className="text-destructive" suppressHydrationWarning>{t('admin.theme.errorNoConfig', 'No theme configuration found. Please run the database migration.')}</p>
           </div>
@@ -423,7 +423,7 @@ export default function ThemeSettingsPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-6">
+      <div className="w-full space-y-6">
         {/* Header */}
         <div className="flex items-start justify-between flex-wrap gap-4">
           <div>

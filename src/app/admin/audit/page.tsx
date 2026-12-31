@@ -289,7 +289,7 @@ export default function AdminAuditPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-5 p-4 md:p-6" dir={direction}>
+      <div className="w-full space-y-5 p-4 md:p-6" dir={direction}>
         <PageTitle
           icon={Shield}
           title={t('admin.audit.title', 'Audit Trail')}

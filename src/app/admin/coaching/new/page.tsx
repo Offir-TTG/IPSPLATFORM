@@ -300,8 +300,8 @@ function NewPackageInner() {
   const card = 'rounded-[18px] border border-border bg-card p-5 sm:p-[22px]';
 
   return (
-    <div className="max-w-6xl space-y-5 p-4 md:p-6" dir={direction}>
-      <div className="max-w-[980px] space-y-[18px]">
+    <div className="w-full space-y-5 p-4 md:p-6" dir={direction}>
+      <div className="w-full space-y-[18px]">
         <div>
           <Link href="/admin/coaching" className="text-[13.5px] font-semibold text-primary no-underline hover:underline">
             {direction === 'rtl' ? '→' : '←'} {t('admin.coaching.packages.title', 'ליווי')}

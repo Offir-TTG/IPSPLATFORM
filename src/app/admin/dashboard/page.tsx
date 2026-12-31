@@ -117,7 +117,7 @@ export default function AdminDashboardPage() {
   if (!stats) {
     return (
       <AdminLayout>
-        <div className="max-w-6xl p-4 md:p-6 text-muted-foreground">
+        <div className="w-full p-4 md:p-6 text-muted-foreground">
           {t('admin.dashboard.error', 'Failed to load dashboard data')}
         </div>
       </AdminLayout>
@@ -308,7 +308,7 @@ export default function AdminDashboardPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl p-4 md:p-6 space-y-6">
+      <div className="w-full p-4 md:p-6 space-y-6">
         {/* 1. Greeting and quick actions */}
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">

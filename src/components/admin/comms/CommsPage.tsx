@@ -41,7 +41,7 @@ export function CommsPage({
   const { direction } = useAdminLanguage();
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-5 p-4 pb-28 md:p-6 md:pb-28" dir={direction}>
+      <div className="w-full space-y-5 p-4 pb-28 md:p-6 md:pb-28" dir={direction}>
         <PageTitle icon={icon} title={title} badge={badge} description={description} actions={actions} />
         {children}
       </div>

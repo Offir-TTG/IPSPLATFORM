@@ -800,7 +800,7 @@ export function ReminderWizard({ id }: { id: string | null }) {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-4 p-4 pb-28 md:p-6 md:pb-28" dir={direction}>
+      <div className="w-full space-y-4 p-4 pb-28 md:p-6 md:pb-28" dir={direction}>
         <Link href="/admin/reminders" className="inline-flex min-h-9 items-center gap-1.5 text-sm font-medium text-primary hover:underline">
           <BackArrow className="h-4 w-4" aria-hidden />
           {t('admin.reminders.title', 'Automatic reminders')}

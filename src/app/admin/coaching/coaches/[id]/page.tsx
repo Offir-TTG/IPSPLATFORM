@@ -181,7 +181,7 @@ export default function CoachHoursPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl p-6 space-y-6" dir={direction}>
+      <div className="w-full p-6 space-y-6" dir={direction}>
         <CoachingTabs />
         <BackLink href="/admin/coaching/coaches" isRtl={isRtl}>
           {t('admin.coaching.hours.back', 'מטפלות')}

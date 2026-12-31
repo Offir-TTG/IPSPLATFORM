@@ -225,7 +225,7 @@ export default function IntakeEditorPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-5 p-4 md:p-6" dir={direction}>
+      <div className="w-full space-y-5 p-4 md:p-6" dir={direction}>
         <CoachingHeader description={t('admin.coaching.intake.subtitle2', 'שאלוני פתיחה: הלקוח ממלא אותם בסוף ההרשמה, לפני המפגש הראשון.')} />
         <SubHeader
           title={t('admin.coaching.intake.title2', 'שאלוני פתיחה')}
@@ -253,7 +253,7 @@ export default function IntakeEditorPage() {
         ) : error ? (
           <ErrorBox t={t} message={error} onRetry={() => load()} />
         ) : (
-          <div className="max-w-4xl space-y-4">
+          <div className="w-full space-y-4">
             {forms.length > 0 && (
               <Card>
                 <CardContent className="pt-6">

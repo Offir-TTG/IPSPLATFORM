@@ -144,7 +144,7 @@ export default function LoginPageSettings() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-5 p-4 pb-28 md:p-6 md:pb-28">
+      <div className="w-full space-y-5 p-4 pb-28 md:p-6 md:pb-28">
         <PageTitle
           icon={LogIn}
           title={t('admin.settingsHub.loginPageTitle', 'Login page')}

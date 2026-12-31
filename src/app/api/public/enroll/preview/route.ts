@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { getCurrentTenant } from '@/lib/tenant/detection';
 import { upcomingForBuyers } from '@/lib/payments/subscriptionPrice';
+import { discountedTotal, saleDiscount } from '@/lib/payments/discount';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
   const db = createAdminClient();
   const { data: product } = await db
     .from('products')
-    .select('id, title, type, price, currency, payment_model, payment_plan, requires_signature, signature_template_id, alternative_payment_plan_ids, metadata')
+    .select('id, title, type, price, currency, payment_model, payment_plan, requires_signature, signature_template_id, alternative_payment_plan_ids, metadata, sale_price, sale_ends_at, sale_label, allow_coupons')
     .eq('id', productId)
     .eq('tenant_id', tenant.id)
     .eq('is_active', true)
@@ -32,7 +33,10 @@ export async function GET(request: NextRequest) {
   // Paid outside the portal: no public enrollment, the admin enrolls these clients.
   if (!product || product.payment_model === 'external') return NextResponse.json({ error: 'Product not found or inactive' }, { status: 404 });
 
-  const total = product.payment_model === 'free' ? 0 : Number(product.price) || 0;
+  const listPrice = product.payment_model === 'free' ? 0 : Number(product.price) || 0;
+  // The sale price, while it is on (the enrollment gets the same).
+  const discount = listPrice > 0 ? saleDiscount(product as any) : null;
+  const total = discountedTotal(listPrice, discount);
   return NextResponse.json({
     preview: true,
     id: null,
@@ -41,6 +45,8 @@ export async function GET(request: NextRequest) {
     product_name: product.title,
     product_type: product.type,
     total_amount: total,
+    discount,
+    coupons_allowed: !!(product as any).allow_coupons && listPrice > 0,
     currency: product.currency || 'USD',
     requires_signature: product.requires_signature,
     signature_template_id: product.signature_template_id,

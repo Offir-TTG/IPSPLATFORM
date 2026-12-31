@@ -2,6 +2,8 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { unlinkedRowId } from '@/lib/payments/unlinkedPayments';
 import { getBusinessCurrency } from '@/lib/tenant/currency';
+import { readMemberPrice } from '@/lib/payments/subscriptionPrice';
+import { chargeAmount, readDiscount } from '@/lib/payments/discount';
 
 /**
  * The data behind the admin's Money center (/admin/payments), in one compact
@@ -17,7 +19,24 @@ import { getBusinessCurrency } from '@/lib/tenant/currency';
  */
 const EPOCH = Date.UTC(2018, 0, 1);
 const DAY = 86400000;
-const dayOf = (iso: string | null | undefined) => (iso ? Math.floor((new Date(iso).getTime() - EPOCH) / DAY) : -1);
+/**
+ * The day number of a date, in the business's own time zone: a payment at
+ * 9pm in New York is that day, not the next one (as it is in UTC). A plain
+ * date (YYYY-MM-DD, e.g. a scheduled date) is that date as it is.
+ */
+function makeDayOf(timezone: string | null | undefined) {
+  let wall: Intl.DateTimeFormat | null = null;
+  try { if (timezone) wall = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }); } catch { wall = null; }
+  const fromDate = (ymd: string) => Math.floor((Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) - EPOCH) / DAY);
+  return (iso: string | null | undefined) => {
+    if (!iso) return -1;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return fromDate(iso);
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return -1;
+    return wall ? fromDate(wall.format(d)) : Math.floor((d.getTime() - EPOCH) / DAY);
+  };
+}
+const monthOfDay = (day: number) => { const d = new Date(EPOCH + day * DAY); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
 const one = <T,>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? x[0] ?? null : x ?? null);
 
 async function all<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>): Promise<T[]> {
@@ -55,13 +74,15 @@ function placeOf(location: string | null | undefined): [string, string] {
 }
 
 export async function buildInsightsDataset(db: SupabaseClient, tenantId: string) {
-  const today = Math.floor((Date.now() - EPOCH) / DAY);
+  const { data: tenantRow } = await db.from('tenants').select('timezone').eq('id', tenantId).maybeSingle();
+  const dayOf = makeDayOf((tenantRow as any)?.timezone);
+  const today = dayOf(new Date().toISOString());
   const [currency, products, enrollments, payments, schedules, sessions, disputes] = await Promise.all([
     getBusinessCurrency(tenantId),
     all<any>((a, b) => db.from('products').select('id, title, type, price, payment_model, payment_plan').eq('tenant_id', tenantId).order('id').range(a, b)),
-    all<any>((a, b) => db.from('enrollments').select('id, user_id, product_id, status, created_at, enrolled_at, cancelled_at, completed_at, coach_id, total_amount, wizard_profile_data, next_payment_date, subscription_price, subscription_ends_at, subscription_paused_from, subscription_paused_until, payment_plan_id, payment_plan:payment_plans!enrollments_payment_plan_id_fkey(plan_type)').eq('tenant_id', tenantId).order('id').range(a, b)),
-    all<any>((a, b) => db.from('payments').select('id, enrollment_id, user_id, amount, refunded_amount, status, paid_at, created_at, payment_method, payment_schedule_id, stripe_payment_intent_id, metadata').eq('tenant_id', tenantId).order('id').range(a, b)),
-    all<any>((a, b) => db.from('payment_schedules').select('id, enrollment_id, amount, scheduled_date, paid_date, status, retry_count, last_error, updated_at').eq('tenant_id', tenantId).order('id').range(a, b)),
+    all<any>((a, b) => db.from('enrollments').select('id, user_id, product_id, status, created_at, enrolled_at, cancelled_at, completed_at, coach_id, total_amount, wizard_profile_data, next_payment_date, subscription_price, subscription_ends_at, subscription_paused_from, subscription_paused_until, payment_status, discount, payment_plan_id, payment_plan:payment_plans!enrollments_payment_plan_id_fkey(plan_type)').eq('tenant_id', tenantId).order('id').range(a, b)),
+    all<any>((a, b) => db.from('payments').select('id, enrollment_id, user_id, amount, refunded_amount, refunded_at, status, paid_at, created_at, payment_method, payment_schedule_id, stripe_payment_intent_id, metadata').eq('tenant_id', tenantId).order('id').range(a, b)),
+    all<any>((a, b) => db.from('payment_schedules').select('id, enrollment_id, amount, scheduled_date, paid_date, status, retry_count, last_error, updated_at, payment_number').eq('tenant_id', tenantId).order('id').range(a, b)),
     all<any>((a, b) => db.from('coaching_sessions').select('*').eq('tenant_id', tenantId).order('id').range(a, b)).catch(() => []),
     all<any>((a, b) => db.from('payment_disputes').select('*').eq('tenant_id', tenantId).order('id').range(a, b)).catch(() => []),
   ]);
@@ -71,8 +92,11 @@ export async function buildInsightsDataset(db: SupabaseClient, tenantId: string)
   for (const p of products) { pIdx.set(p.id, P.length); productIds.push(p.id); P.push([p.title ?? '', typeOf(p), Number(p.price) || 0]); }
   const looseProduct = () => { if (!pIdx.has('__loose')) { pIdx.set('__loose', P.length); productIds.push(''); P.push(['חיוב חד־פעמי', 'consult', 0]); } return pIdx.get('__loose')!; };
 
-  // Enrollments that are real purchases (not a link still waiting).
-  const live = enrollments.filter((e) => ['active', 'completed', 'cancelled', 'suspended'].includes(e.status) && pIdx.has(e.product_id));
+  // Enrollments that are real purchases (not a link still waiting). One
+  // still marked pending but already paid is a purchase too, and counts as
+  // active (its status code falls back to active below).
+  const paidPending = (e: any) => e.status === 'pending' && e.payment_status === 'paid';
+  const live = enrollments.filter((e) => (['active', 'completed', 'cancelled', 'suspended'].includes(e.status) || paidPending(e)) && pIdx.has(e.product_id));
   const userIds = new Set<string>(live.map((e) => e.user_id).filter(Boolean));
   payments.forEach((p) => { if (p.user_id) userIds.add(p.user_id); });
   const coachIds = new Set<string>(live.map((e) => e.coach_id).filter(Boolean));
@@ -101,17 +125,37 @@ export async function buildInsightsDataset(db: SupabaseClient, tenantId: string)
     C.push([nameOf(u), cityIdx.get(key)!, 0, 0, today, today + 100000]);
     return cIdx.get(uid)!;
   };
+  // Someone who enrolled and paid but has no portal account yet: a client
+  // made from what they typed in the enrollment form, one per email. No
+  // client id, so nothing that needs an account (saved cards, card links) is
+  // offered for them; their purchase still opens the enrollment.
+  const guestOf = (e: any) => {
+    const w = e.wizard_profile_data ?? {};
+    const email = String(w.email ?? '').trim().toLowerCase();
+    const key = `guest:${email || e.id}`;
+    if (cIdx.has(key)) return cIdx.get(key)!;
+    const city = String(w.city ?? '').trim();
+    const place: [string, string] = city ? [city, String(w.country ?? '').trim() || 'לא ידוע'] : placeOf(null);
+    const pk = place.join('|');
+    if (!cityIdx.has(pk)) { cityIdx.set(pk, cities.length); cities.push(place); }
+    cIdx.set(key, C.length); clientIds.push(''); clientEmails.push(email);
+    C.push([`${w.first_name ?? ''} ${w.last_name ?? ''}`.trim() || email || 'לקוח', cityIdx.get(pk)!, 0, 0, today, today + 100000]);
+    return cIdx.get(key)!;
+  };
   const coaches: string[] = []; const coachIdx = new Map<string, number>();
   const coachOf = (id: string | null) => { if (!id) return -1; if (!coachIdx.has(id)) { coachIdx.set(id, coaches.length); coaches.push(nameOf(person.get(id))); } return coachIdx.get(id)!; };
 
   const schedByEnr = new Map<string, any[]>();
   schedules.forEach((s) => { const l = schedByEnr.get(s.enrollment_id) ?? []; l.push(s); schedByEnr.set(s.enrollment_id, l); });
 
+  const RECEIVED = ['paid', 'succeeded', 'completed', 'refunded', 'partially_refunded'];
+  const hasPayment = new Set<string>(payments.filter((p) => p.enrollment_id && RECEIVED.includes(p.status)).map((p) => p.enrollment_id));
   const E: any[] = []; const enrollmentIds: string[] = []; const eIdx = new Map<string, number>();
   const STATUS: Record<string, number> = { active: 0, completed: 1, cancelled: 2, suspended: 3 };
   for (const e of live) {
-    if (!e.user_id) continue;
-    const ci = clientOf(e.user_id);
+    // No account: only a purchase with money received counts (not an open link).
+    if (!e.user_id && !hasPayment.has(e.id) && e.payment_status !== 'paid') continue;
+    const ci = e.user_id ? clientOf(e.user_id) : guestOf(e);
     const pi = pIdx.get(e.product_id)!;
     const type = P[pi][1];
     const planType = one<any>(e.payment_plan)?.plan_type;
@@ -147,11 +191,22 @@ export async function buildInsightsDataset(db: SupabaseClient, tenantId: string)
   for (const p of payments) {
     if (!['paid', 'succeeded', 'completed', 'refunded', 'partially_refunded'].includes(p.status)) continue;
     const ei = enrollmentFor(p); if (ei < 0) continue;
-    PAY.push([dayOf(p.paid_at || p.metadata?.payment_date || p.created_at), ei, Number(p.amount) || 0, Number(p.refunded_amount) || 0, p.payment_method && p.payment_method !== 'card' ? 1 : 0, feeById.has(p.id) ? feeById.get(p.id)! : null]);
-    paymentIds.push(p.id);
-    // What the refund dialog takes: the schedule row, or the payment itself when it has none.
-    refundIds.push(p.payment_schedule_id || unlinkedRowId(p.id));
-    intents.push(p.stripe_payment_intent_id ?? '');
+    const paidDay = dayOf(p.paid_at || p.metadata?.payment_date || p.created_at);
+    const refunded = Number(p.refunded_amount) || 0;
+    const manual = p.payment_method && p.payment_method !== 'card' ? 1 : 0;
+    // A refund in a later month lowers that month, not the month of the
+    // payment: a second row on the refund day, only the refund (flag 1).
+    const refundDay = refunded > 0 && p.refunded_at ? dayOf(p.refunded_at) : -1;
+    const later = refundDay >= 0 && monthOfDay(refundDay) !== monthOfDay(paidDay);
+    const rows: any[][] = [[paidDay, ei, Number(p.amount) || 0, later ? 0 : refunded, manual, feeById.has(p.id) ? feeById.get(p.id)! : null]];
+    if (later) rows.push([refundDay, ei, 0, refunded, manual, null, 1]);
+    for (const row of rows) {
+      PAY.push(row);
+      paymentIds.push(p.id);
+      // What the refund dialog takes: the schedule row, or the payment itself when it has none.
+      refundIds.push(p.payment_schedule_id || unlinkedRowId(p.id));
+      intents.push(p.stripe_payment_intent_id ?? '');
+    }
   }
 
   // Declined charges (collected later or still open), and charges still to come.
@@ -178,9 +233,17 @@ export async function buildInsightsDataset(db: SupabaseClient, tenantId: string)
   for (const e of live) {
     const ei = eIdx.get(e.id); if (ei === undefined) continue;
     const product = productById.get(e.product_id);
-    if (e.status !== 'active' || product?.payment_model !== 'subscription' || !e.next_payment_date) continue;
-    const amount = Number(e.subscription_price ?? e.total_amount ?? product?.price) || 0;
-    if (!amount) continue;
+    if ((e.status !== 'active' && !paidPending(e)) || product?.payment_model !== 'subscription' || !e.next_payment_date) continue;
+    // The member's own price is stored as { amount, plan_id, set_at }, as the
+    // renewals read it. Without one: the full price before any discount
+    // (total_amount is the first charge, which a discount may have lowered).
+    const discount = readDiscount(e.discount);
+    const full = readMemberPrice(e.subscription_price, e.payment_plan_id ?? null)?.amount
+      ?? (Number(discount?.original_amount ?? e.total_amount ?? product?.price) || 0);
+    if (!full) continue;
+    // Which charge each renewal is: a discount may cover only the first N.
+    const charged = (schedByEnr.get(e.id) ?? []).reduce((n, s) => Math.max(n, Number(s.payment_number) || 0), 0);
+    let nth = charged;
     const every = String(one<any>(product?.payment_plan)?.subscription_interval ?? 'monthly');
     const months = every === 'yearly' || every === 'annual' ? 12 : every === 'quarterly' ? 3 : every === 'weekly' ? 0 : 1;
     const ends = e.subscription_ends_at ? dayOf(e.subscription_ends_at) : Infinity;
@@ -194,8 +257,11 @@ export async function buildInsightsDataset(db: SupabaseClient, tenantId: string)
       if (months) at.setUTCMonth(first.getUTCMonth() + k * months); else at.setUTCDate(first.getUTCDate() + k * 7);
       const day = dayOf(at.toISOString());
       if (day > horizon || day > ends) break;
-      if (day < today || (day >= pauseFrom && day <= pauseUntil) || planned.has(day)) continue;
-      REN.push([day, ei, amount]);
+      if (day >= pauseFrom && day <= pauseUntil) continue;
+      nth++;
+      if (day < today || planned.has(day)) continue;
+      const amount = chargeAmount(full, discount, nth);
+      if (amount > 0) REN.push([day, ei, amount]);
     }
   }
 

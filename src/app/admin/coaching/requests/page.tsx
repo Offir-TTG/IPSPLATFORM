@@ -114,7 +114,7 @@ export default function CoachingRequestsPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-5 p-4 md:p-6" dir={direction}>
+      <div className="w-full space-y-5 p-4 md:p-6" dir={direction}>
         <CoachingHeader description={t('admin.coaching.requests.subtitle2', 'בקשות שהגיעו מהפורטל: ילד נוסף, או מפגשים נוספים בחבילה.')} />
 
         <div className="max-w-full overflow-x-auto pb-0.5">

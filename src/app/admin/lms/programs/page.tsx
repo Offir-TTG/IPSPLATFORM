@@ -212,7 +212,7 @@ export default function ProgramsPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-5 p-4 md:p-6" dir={direction}>
+      <div className="w-full space-y-5 p-4 md:p-6" dir={direction}>
         <PageTitle
           icon={BookOpen}
           title={t('lms.programs.title', 'Programs')}

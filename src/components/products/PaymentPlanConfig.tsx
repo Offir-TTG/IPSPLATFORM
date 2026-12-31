@@ -21,6 +21,8 @@ interface PaymentPlanConfigProps {
   startDate?: string;
   /** The wizard's field errors (deposit_type, deposit_percentage, deposit_amount, installments, subscription_interval). */
   errors?: Record<string, string | undefined>;
+  /** Leave out the "how the client pays" preview (the product wizard shows it in its summary column). */
+  hidePreview?: boolean;
   t: (key: string, fallback: string) => string;
 }
 
@@ -40,7 +42,7 @@ function dueDate(start: Date, i: number, frequency: PaymentFrequency, customDays
  * Connected switches instead of dropdowns, − / + for counts, and a preview
  * that draws what the client pays and when.
  */
-export function PaymentPlanConfig({ value, onChange, paymentModel, productPrice, currency, startDate, errors = {}, t }: PaymentPlanConfigProps) {
+export function PaymentPlanConfig({ value, onChange, paymentModel, productPrice, currency, startDate, errors = {}, hidePreview = false, t }: PaymentPlanConfigProps) {
   const config = value || {};
   const update = (patch: Partial<PaymentPlanConfigType>) => onChange({ ...config, ...patch });
   const price = Number(productPrice) || 0;
@@ -231,7 +233,7 @@ export function PaymentPlanConfig({ value, onChange, paymentModel, productPrice,
         </section>
 
         {/* Preview: what the client pays and when */}
-        {price > 0 && (
+        {price > 0 && !hidePreview && (
           <div className="space-y-3 rounded-xl bg-primary/5 p-3.5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div className="text-lg font-extrabold tabular-nums">
@@ -303,7 +305,7 @@ export function PaymentPlanConfig({ value, onChange, paymentModel, productPrice,
           </div>
           {stepper('trial_days', trial, 0, MAX_TRIAL_DAYS, (n) => update({ trial_days: n }), t('products.payment_plan.trial_days', 'Trial Period (days)'))}
         </section>
-        {price > 0 && (
+        {price > 0 && !hidePreview && (
           <div className="space-y-1.5 rounded-xl bg-primary/5 p-3.5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div className="text-lg font-extrabold tabular-nums">

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { generatePaymentSchedules } from '@/lib/payments/paymentEngine';
+import { readDiscount } from '@/lib/payments/discount';
+import { planTotal, saveDiscountedMembership } from '@/lib/payments/discountSchedules';
 import { hasPaymentStarted, type ScheduleRow } from '@/lib/payments/dueSchedules';
 import { getStripeClient } from '@/lib/payments/getStripeClient';
 
@@ -35,6 +37,7 @@ export async function POST(
         tenant_id,
         product_id,
         total_amount,
+        discount,
         currency,
         status,
         token_expires_at,
@@ -215,10 +218,11 @@ export async function POST(
       : new Date();
 
     // A membership pays today's price (a scheduled change may have moved it
-    // since the signup link was made); the enrollment's total follows.
+    // since the signup link was made); the enrollment's total follows. With a
+    // discount: the discounted total, or for a membership each charge.
     const currentPrice = Number((enrollment.product as any)?.price);
-    const totalAmount =
-      paymentPlan.plan_type === 'subscription' && currentPrice > 0 ? currentPrice : enrollment.total_amount;
+    const discount = readDiscount((enrollment as any).discount);
+    const totalAmount = planTotal(paymentPlan.plan_type, enrollment.total_amount, currentPrice, discount);
     if (totalAmount !== enrollment.total_amount) {
       await supabase.from('enrollments').update({ total_amount: totalAmount }).eq('id', enrollment.id);
     }
@@ -229,7 +233,8 @@ export async function POST(
       paymentPlan,
       totalAmount,
       paymentStartDate,
-      enrollment.currency
+      enrollment.currency,
+      discount
     );
 
     // 10. Insert new payment schedules
@@ -246,6 +251,8 @@ export async function POST(
       );
     }
 
+    await saveDiscountedMembership(supabase, enrollment.id, paymentPlan, totalAmount, insertedSchedules, discount);
+
     // 11. Update enrollment with next payment date
     const nextSchedule = insertedSchedules.find((s: any) => s.status === 'pending');
     if (nextSchedule) {
@@ -261,7 +268,10 @@ export async function POST(
       enrollment: {
         id: enrollment.id,
         payment_plan_id: payment_plan_id,
-        total_amount: enrollment.total_amount,
+        total_amount:
+          discount && paymentPlan.plan_type === 'subscription' && insertedSchedules.length
+            ? insertedSchedules[0].amount
+            : totalAmount,
       },
       schedules: insertedSchedules,
     });

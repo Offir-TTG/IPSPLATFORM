@@ -127,6 +127,18 @@ interface EnrollmentWizardData {
   total_amount: number;
   /** A scheduled membership price: shown before paying. */
   upcoming_price?: { amount: number; effective_date: string } | null;
+  /** The discount the enrollment got (sale, coupon or the team's). */
+  discount?: {
+    source: 'admin' | 'sale' | 'coupon';
+    type: 'percent' | 'amount';
+    value: number;
+    original_amount: number;
+    charges: number | null;
+    label?: string | null;
+    code?: string | null;
+  } | null;
+  /** The client may type a coupon code in the payment step. */
+  coupons_allowed?: boolean;
   /** Set by the team when payments start later than today. */
   payment_start_date?: string | null;
   currency: string;
@@ -293,6 +305,11 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [loadingPlans, setLoadingPlans] = useState(false);
   const [selectingPlan, setSelectingPlan] = useState(false);
+  // Coupon code in the payment step.
+  const [couponOpen, setCouponOpen] = useState(false);
+  const [couponCode, setCouponCode] = useState('');
+  const [couponBusy, setCouponBusy] = useState(false);
+  const [couponError, setCouponError] = useState<string | null>(null);
 
   // Wizard state - keep all data in memory until completion
   const [wizardData, setWizardData] = useState({
@@ -1425,6 +1442,60 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
     router.push(`/enroll/wizard/${enrollmentId}/pay?token=${enrollmentToken}`);
   };
 
+  /** Why a coupon code didn't work, in the client's words. */
+  const couponMessage = (reason: string): string => {
+    switch (reason) {
+      case 'not_found':
+        return t('enrollment.coupon.notFound', 'This code was not found. Check it and try again.');
+      case 'expired':
+      case 'inactive':
+        return t('enrollment.coupon.expired', 'This code is no longer valid.');
+      case 'used_up':
+        return t('enrollment.coupon.usedUp', 'This code has been used up.');
+      case 'wrong_product':
+        return t('enrollment.coupon.wrongProduct', "This code doesn't work for this program.");
+      case 'sale_better':
+        return t('enrollment.coupon.saleBetter', 'The current price is already lower than this code gives.');
+      case 'paid':
+        return t('enrollment.coupon.paid', 'A payment was already made, so a code can no longer be added.');
+      default:
+        return t('enrollment.coupon.failed', "The code couldn't be applied. Please try again.");
+    }
+  };
+
+  /** Apply (or, with remove, take off) a coupon code. */
+  const handleCoupon = async (remove = false) => {
+    if (!enrollmentToken || couponBusy) return;
+    const code = couponCode.trim();
+    if (!remove && !code) return;
+    setCouponBusy(true);
+    setCouponError(null);
+    try {
+      const res = await fetch(`/api/enrollments/token/${enrollmentToken}/coupon`, {
+        method: remove ? 'DELETE' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: remove ? undefined : JSON.stringify({ code }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCouponError(couponMessage(data.reason || ''));
+        return;
+      }
+      // Nothing left to pay: start again so the wizard skips the payment.
+      if (Number(data.total_amount) === 0) {
+        window.location.reload();
+        return;
+      }
+      setEnrollment((prev) => (prev ? { ...prev, total_amount: Number(data.total_amount), discount: data.discount ?? null } : prev));
+      setCouponCode('');
+      setCouponOpen(false);
+    } catch {
+      setCouponError(couponMessage(''));
+    } finally {
+      setCouponBusy(false);
+    }
+  };
+
   const handlePlanSelection = async () => {
     if (!selectedPlanId) {
       setError(t('enrollment.wizard.payment.selectPlanError', 'Please select a payment plan'));
@@ -2227,6 +2298,92 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
               </div>
             )}
 
+            {/* The discount (sale price, coupon or the team's) */}
+            {enrollment?.discount && (
+              <div className="grid gap-1 rounded-xl bg-[#f3fbf6] px-3 py-2 text-[13.5px] text-[#1f6b43]">
+                <div className="flex justify-between gap-3">
+                  <span className="font-semibold">
+                    {enrollment.discount.source === 'coupon'
+                      ? t('enrollment.discount.coupon', 'Code {code}').replace('{code}', enrollment.discount.code || enrollment.discount.label || '')
+                      : enrollment.discount.source === 'sale'
+                        ? enrollment.discount.label || t('enrollment.discount.sale', 'Sale price')
+                        : t('enrollment.discount.given', 'Discount')}
+                  </span>
+                  <span className="font-semibold" dir="ltr">
+                    {enrollment.discount.type === 'percent'
+                      ? `−${enrollment.discount.value}%`
+                      : `−${money(enrollment.discount.value)}`}
+                  </span>
+                </div>
+                {enrollment.discount.original_amount > (enrollment.total_amount || 0) && !hasMultiplePlans && (
+                  <div className="flex justify-between gap-3 text-[#73698a]">
+                    <span>{t('enrollment.discount.before', 'Price before the discount')}</span>
+                    <s dir="ltr">{money(enrollment.discount.original_amount)}</s>
+                  </div>
+                )}
+                {enrollment.discount.charges && (
+                  <span className="text-[12.5px] text-[#73698a]">
+                    {t('enrollment.discount.firstCharges', 'For a membership: on the first {n} payments').replace('{n}', String(enrollment.discount.charges))}
+                  </span>
+                )}
+                {enrollment.discount.source === 'coupon' && enrollment.coupons_allowed && (
+                  <button
+                    type="button"
+                    onClick={() => handleCoupon(true)}
+                    disabled={couponBusy}
+                    className="justify-self-start text-[12.5px] font-semibold text-[#5b3a8e] underline disabled:opacity-60"
+                  >
+                    {t('enrollment.coupon.remove', 'Remove the code')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* A coupon code */}
+            {!preview && enrollment?.coupons_allowed && enrollment?.discount?.source !== 'coupon' && (
+              couponOpen ? (
+                <div className={ui.field}>
+                  <Label htmlFor="coupon_code" className={ui.label}>{t('enrollment.coupon.label', 'Coupon code')}</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="coupon_code"
+                      value={couponCode}
+                      onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleCoupon();
+                        }
+                      }}
+                      dir="ltr"
+                      autoComplete="off"
+                      aria-invalid={!!couponError}
+                      aria-describedby={couponError ? 'coupon_error' : undefined}
+                      className={`${ui.input} flex-1 font-semibold tracking-wide ${couponError ? ui.inputErr : ''}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleCoupon()}
+                      disabled={couponBusy || !couponCode.trim()}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-[10px] border border-[#5b3a8e] px-4 text-sm font-semibold text-[#5b3a8e] hover:bg-[#fbf9fe] disabled:opacity-60"
+                    >
+                      {couponBusy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                      {t('enrollment.coupon.apply', 'Apply')}
+                    </button>
+                  </div>
+                  {couponError && <p id="coupon_error" className={`m-0 ${ui.err}`}>{couponError}</p>}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setCouponOpen(true)}
+                  className="justify-self-start text-[13.5px] font-semibold text-[#5b3a8e] underline"
+                >
+                  {t('enrollment.coupon.have', 'Have a coupon code?')}
+                </button>
+              )
+            )}
+
             {/* A scheduled membership price, so the buyer knows before paying */}
             {enrollment?.upcoming_price && (
               <div className="rounded-xl border border-[#f4dfab] bg-[#fff8e8] px-3 py-2 text-[13.5px] font-medium text-[#5c4208]">
@@ -2538,7 +2695,16 @@ export default function EnrollmentWizard({ enrollmentId, token, embedded: embedd
             </div>
             {enrollment.payment_required && enrollment.total_amount > 0 && (
               <div className="flex-none whitespace-nowrap text-end text-base font-bold">
+                {/* A sale or coupon: the price before it, crossed out, and the sale's name */}
+                {enrollment.discount && enrollment.discount.original_amount > enrollment.total_amount && (
+                  <s className="me-1.5 text-[13px] font-normal text-[#73698a]">{money(enrollment.discount.original_amount)}</s>
+                )}
                 {money(enrollment.total_amount)}
+                {enrollment.discount?.source === 'sale' && (
+                  <small className="block text-xs font-semibold text-[#92400e]">
+                    {enrollment.discount.label || t('enrollment.discount.sale', 'Sale price')}
+                  </small>
+                )}
                 {offersInstallments && (
                   <small className="block text-xs font-normal text-[#73698a]">
                     {t('enrollment.wizard.compact.installmentsAvailable', 'Installments available')}

@@ -21,6 +21,7 @@ import { readSubscriptionDates, shiftPastPause } from './subscriptionState';
 import { planSubscriptionAmount } from './paymentEngine';
 import { loadPriceChanges, readMemberPrice, renewalPrice } from './subscriptionPrice';
 import { applyDuePriceChanges, sendDuePriceChangeNotices } from './priceChangeJobs';
+import { chargeAmount, readDiscount } from './discount';
 
 type SupabaseAdmin = ReturnType<typeof createAdminClient>;
 
@@ -555,13 +556,17 @@ export async function createDueSubscriptionRenewals(deadline?: number): Promise<
       renewalDate: nextDate,
     });
 
+    // A discount (coupon, sale or the team's) on every charge or the first N.
+    const paymentNumber = (highestNumber.get(last.enrollment_id) ?? last.payment_number) + 1;
+    const amount = chargeAmount(price.amount, readDiscount((last.enrollments as any)?.discount), paymentNumber);
+
     const { error: insertError } = await supabase.from('payment_schedules').insert({
       tenant_id: last.tenant_id,
       enrollment_id: last.enrollment_id,
       payment_plan_id: currentPlanId,
-      payment_number: (highestNumber.get(last.enrollment_id) ?? last.payment_number) + 1,
+      payment_number: paymentNumber,
       payment_type: 'subscription',
-      amount: price.amount,
+      amount,
       currency: last.currency,
       original_due_date: nextDate.toISOString(),
       scheduled_date: nextDate.toISOString(),

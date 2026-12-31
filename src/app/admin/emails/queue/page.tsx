@@ -308,7 +308,7 @@ export default function EmailQueuePage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl p-6 space-y-6" dir={direction}>
+      <div className="w-full p-6 space-y-6" dir={direction}>
         {/* Header — back link inline with title block */}
         <div className="flex items-center gap-3 flex-wrap min-w-0">
           <Link href="/admin/emails">

@@ -28,6 +28,7 @@ import type { PaymentSchedule } from '@/components/admin/schedules/types';
 import { CardSelectionDialog } from '@/components/admin/CardSelectionDialog';
 import { EvidenceDialog, type Dispute } from '@/components/admin/disputes/EvidenceDialog';
 import { InsightsEngine } from './engine';
+import { SalesTab } from './SalesTab';
 
 /**
  * The Money center (/admin/payments): the approved "מרכז הנתונים" design.
@@ -249,7 +250,7 @@ export function InsightsView() {
   const client = inClient ? st.d.C[st.client] : null;
 
   return (
-    <div dir="rtl" className="ins-root max-w-6xl p-4 md:p-6">
+    <div dir="rtl" className="ins-root w-full p-4 md:p-6">
       {/* Buttons and fields use the admin font (Heebo), like the text around them. */}
       <style>{'.ins-root button, .ins-root input, .ins-root select { font-family: inherit; }'
         + '.ins-root { --ins-green: #1d6b43; --ins-green-bg: #eef8f2; --ins-orange: #8a4b00; --ins-orange-bg: #fff3e6; --ins-red: #a3271b; --ins-red-bg: #fdf2f1; }'
@@ -267,12 +268,15 @@ export function InsightsView() {
                 {v.headerActions.map((a: any) => (
                   <button key={a.label} type="button" onClick={a.pick} style={css(a.style)}>{a.label}</button>
                 ))}
-                <span aria-hidden="true" style={{ width: 1, height: 26, background: 'hsl(var(--border))', margin: '0 4px' }} />
-                <div role="group" aria-label="תקופה" className={joinedBar}>
-                  {v.periods.map((p: any) => (
-                    <button key={p.label} type="button" aria-pressed={p.on} onClick={p.pick} className={joinedSegment(p.on)}>{p.label}</button>
-                  ))}
-                </div>
+                {/* The Sales tab picks its own years */}
+                {!v.isSales && <>
+                  <span aria-hidden="true" style={{ width: 1, height: 26, background: 'hsl(var(--border))', margin: '0 4px' }} />
+                  <div role="group" aria-label="תקופה" className={joinedBar}>
+                    {v.periods.map((p: any) => (
+                      <button key={p.label} type="button" aria-pressed={p.on} onClick={p.pick} className={joinedSegment(p.on)}>{p.label}</button>
+                    ))}
+                  </div>
+                </>}
               </>}
             />
 
@@ -302,6 +306,7 @@ export function InsightsView() {
               </div>
             )}
 
+            {v.isSales && <SalesTab />}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'flex-start' }}>
               {v.cards.map((c: any, i: number) => <Card key={(c.title || '') + i} c={c} />)}
               {client && client.id && (

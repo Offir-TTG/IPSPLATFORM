@@ -30,7 +30,7 @@ export default function AdminDailyMeetingPage() {
 
   return (
     <div className="min-h-screen bg-gray-900 p-4">
-      <div className="max-w-7xl mx-auto">
+      <div className="w-full">
         <DailyMeetingSDK
           lessonId={lessonId}
           onError={(error) => {

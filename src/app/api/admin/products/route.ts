@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { getBusinessCurrency } from '@/lib/tenant/currency';
 import { Product, ProductFormData } from '@/types/product';
+import { productDiscountColumns } from '@/lib/payments/discount';
 
 export const dynamic = 'force-dynamic';
 
@@ -207,6 +208,7 @@ export async function POST(request: NextRequest) {
         currency: await getBusinessCurrency(userData.tenant_id),
         payment_plan: body.payment_plan,
         payment_start_date: body.payment_start_date || null,
+        ...productDiscountColumns(body),
         default_payment_plan_id: body.default_payment_plan_id || null,
         alternative_payment_plan_ids: body.alternative_payment_plan_ids || [],
         enrollment_invitation_template_key: body.enrollment_invitation_template_key === 'none' ? null : body.enrollment_invitation_template_key,

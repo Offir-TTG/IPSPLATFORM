@@ -828,10 +828,10 @@ function AdminFrame({ children }: AdminLayoutProps) {
             the sidebar so the org identity reads against the main
             content area. The whole block is a link to the dashboard
             so the org-mark stays clickable, same as it was before. */}
-        {/* Full-width bar; its contents line up with the pages (max-w-6xl,
+        {/* Full-width bar; its contents line up with the pages (full width,
             same padding), so the logo and buttons sit above the page edges. */}
         <div className="hidden lg:block sticky top-0 z-20 bg-card/80 backdrop-blur-sm border-b border-border lg:px-8">
-          <div className="max-w-6xl px-6 py-4 flex items-center justify-between gap-4">
+          <div className="w-full px-6 py-4 flex items-center justify-between gap-4">
           <Link href="/admin/dashboard" className="flex items-center gap-3 min-w-0">
             {tenantLogo ? (
               <div className="h-10 w-10 flex items-center justify-center flex-shrink-0">

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { upcomingForBuyers } from '@/lib/payments/subscriptionPrice';
 import { getStripeClient } from '@/lib/payments/getStripeClient';
+import { readDiscount } from '@/lib/payments/discount';
 
 // Reads request-scoped APIs (cookies / searchParams / dynamic params) —
 // must run per-request, never pre-rendered.
@@ -48,7 +49,7 @@ export async function GET(
 
     const { data: freshEnrollmentDataArray, error: enrollmentError } = await supabase
       .from('enrollments')
-      .select('id, tenant_id, user_id, product_id, payment_plan_id, total_amount, paid_amount, currency, status, payment_status, signature_status, docusign_envelope_id, token_expires_at, wizard_profile_data, updated_at, stripe_setup_intent_id, payment_start_date')
+      .select('id, tenant_id, user_id, product_id, payment_plan_id, total_amount, paid_amount, currency, status, payment_status, signature_status, docusign_envelope_id, token_expires_at, wizard_profile_data, updated_at, stripe_setup_intent_id, payment_start_date, discount')
       .eq('enrollment_token', params.token)
       .gte('updated_at', veryOldDate) // Dynamic value - forces new query each time
       .limit(1);
@@ -66,7 +67,7 @@ export async function GET(
     // Get product data separately
     const { data: productData, error: productError } = await supabase
       .from('products')
-      .select('id, title, type, requires_signature, signature_template_id, payment_model, default_payment_plan_id, alternative_payment_plan_ids')
+      .select('id, title, type, requires_signature, signature_template_id, payment_model, default_payment_plan_id, alternative_payment_plan_ids, allow_coupons')
       .eq('id', freshEnrollmentData.product_id)
       .single();
 
@@ -214,6 +215,17 @@ export async function GET(
       // When the team set payments to start later: the wizard then doesn't
       // claim anything is charged today.
       payment_start_date: enrollment.payment_start_date ?? null,
+      // The discount it got (shown in the payment step), and whether the
+      // client may type a coupon code: the product allows it, nothing is paid
+      // yet, and the team didn't give a discount (that one wins).
+      discount: readDiscount((enrollment as any).discount),
+      coupons_allowed:
+        !!(product as any).allow_coupons &&
+        !perSession &&
+        Number(enrollment.paid_amount || 0) === 0 &&
+        readDiscount((enrollment as any).discount)?.source !== 'admin' &&
+        product.payment_model !== 'free' &&
+        product.payment_model !== 'external',
       // A scheduled membership price, shown before paying.
       upcoming_price: (await upcomingForBuyers(supabase, [product as any])).get(product.id) ?? null,
     });

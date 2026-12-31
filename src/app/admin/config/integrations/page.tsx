@@ -728,7 +728,7 @@ export default function IntegrationsPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl p-4 md:p-6" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+      <div className="w-full p-4 md:p-6" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
         {/* Header */}
         <div style={{
           display: 'flex',

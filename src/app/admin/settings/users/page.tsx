@@ -234,7 +234,7 @@ export default function UsersPage() {
   if (!isAdmin) {
     return (
       <AdminLayout>
-        <div className="max-w-6xl space-y-6 p-6" dir={direction}>
+        <div className="w-full space-y-6 p-6" dir={direction}>
           <Card>
             <CardContent className="p-6">
               <p className="text-destructive">{t('admin.users.access_required', 'Admin access required')}</p>
@@ -364,7 +364,7 @@ export default function UsersPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-5 p-4 md:p-6" dir={direction}>
+      <div className="w-full space-y-5 p-4 md:p-6" dir={direction}>
         <PageTitle
           icon={Users}
           title={t('admin.users.title', 'User Management')}

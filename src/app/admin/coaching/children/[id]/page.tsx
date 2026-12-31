@@ -154,7 +154,7 @@ export default function ChildCoachingPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl p-6 space-y-6" dir={direction}>
+      <div className="w-full p-6 space-y-6" dir={direction}>
         <CoachingTabs />
         <BackLink href="/admin/coaching/children" isRtl={isRtl}>
           {t('admin.coaching.child.back', 'ילדים באימון')}

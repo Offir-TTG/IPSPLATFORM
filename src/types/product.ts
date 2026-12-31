@@ -116,6 +116,12 @@ export interface Product {
   payment_plan: PaymentPlanConfig;
   payment_start_date?: string;  // Default start date for payment schedules (works for all payment models)
 
+  // Discounts: a sale price until a date (sale_ends_at = last day), and coupon codes
+  sale_price?: number | null;
+  sale_ends_at?: string | null;
+  sale_label?: string | null;
+  allow_coupons?: boolean;
+
   // Payment plan selection (for products using payment plan templates)
   default_payment_plan_id?: string;         // Default/recommended payment plan
   alternative_payment_plan_ids?: string[];  // Additional payment plan options
@@ -192,6 +198,12 @@ export interface ProductFormData {
   currency?: string;
   payment_plan: PaymentPlanConfig;
   payment_start_date?: string;  // Default start date for payment schedules
+
+  // Discounts: a sale price until a date, and coupon codes
+  sale_price?: number | null;
+  sale_ends_at?: string | null;
+  sale_label?: string | null;
+  allow_coupons?: boolean;
 
   // Payment plan selection
   default_payment_plan_id?: string;

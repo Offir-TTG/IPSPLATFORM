@@ -51,7 +51,7 @@ export default function NewNotificationPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl p-4 md:p-0" dir={direction}>
+      <div className="w-full p-4 md:p-0" dir={direction}>
         <Link href="/admin/notifications" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <Back className="h-4 w-4" />
           <span suppressHydrationWarning>{t('admin.notifications.pageTitle', 'Notifications')}</span>

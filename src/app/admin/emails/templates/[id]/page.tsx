@@ -364,7 +364,7 @@ export default function EditEmailTemplatePage() {
 
   return (
     <AdminLayout>
-      <div className={`max-w-6xl space-y-6 ${isMobile ? 'p-4' : 'p-6'}`} dir={direction}>
+      <div className={`w-full space-y-6 ${isMobile ? 'p-4' : 'p-6'}`} dir={direction}>
         {/* Header */}
         <div style={{
           display: 'flex',

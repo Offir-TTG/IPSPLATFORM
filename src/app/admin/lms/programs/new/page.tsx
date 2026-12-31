@@ -71,7 +71,7 @@ export default function NewProgramPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-5 p-4 md:p-6" dir={direction}>
+      <div className="w-full space-y-5 p-4 md:p-6" dir={direction}>
         <Link href="/admin/lms/programs" className="inline-flex min-h-[44px] items-center gap-1 text-sm font-semibold text-primary hover:underline">
           <Back className="h-4 w-4" aria-hidden />
           {t('lms.program_detail.back_to_programs', 'Back to Programs')}

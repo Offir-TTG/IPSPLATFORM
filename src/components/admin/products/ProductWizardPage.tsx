@@ -132,7 +132,7 @@ export function ProductWizardPage({ productId }: { productId?: string }) {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-4 p-4 md:p-6" dir={direction}>
+      <div className="w-full space-y-4 p-4 md:p-6" dir={direction}>
         <Link href="/admin/payments/products" className="inline-flex min-h-9 items-center gap-1.5 text-sm font-medium text-primary hover:underline">
           <BackArrow className="h-4 w-4" aria-hidden />
           {t('admin.products.wizard.backToList', 'Back to products')}

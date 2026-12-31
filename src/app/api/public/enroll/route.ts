@@ -3,6 +3,7 @@ import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { getCurrentTenant } from '@/lib/tenant/detection';
 import { isUniqueViolation, newEnrollmentToken, OPEN_STATUSES, startOrContinue, type StartOrContinue } from '@/lib/payments/openEnrollment';
 import { isClaimableAccount } from '@/lib/enroll/claimableAccount';
+import { discountedTotal, saleDiscount } from '@/lib/payments/discount';
 
 export async function POST(request: NextRequest) {
   try {
@@ -63,7 +64,7 @@ export async function POST(request: NextRequest) {
     // Validate product exists and is active
     const { data: product, error: productError } = await supabase
       .from('products')
-      .select('id, title, type, price, currency, payment_model, payment_plan, requires_signature')
+      .select('id, title, type, price, currency, payment_model, payment_plan, requires_signature, sale_price, sale_ends_at, sale_label')
       .eq('id', product_id)
       .eq('tenant_id', tenant.id)
       .eq('is_active', true)
@@ -189,6 +190,10 @@ export async function POST(request: NextRequest) {
       paymentStatus = 'pending';
     }
 
+    // The product's sale price, while it is on.
+    const discount = totalAmount > 0 ? saleDiscount(product as any) : null;
+    if (discount) totalAmount = discountedTotal(totalAmount, discount);
+
     // The enrollment link is the only thing protecting the client's details
     // and payment: 32 random bytes, like admin-sent links.
     const enrollmentToken = newEnrollmentToken();
@@ -207,6 +212,7 @@ export async function POST(request: NextRequest) {
       currency,
       status: 'draft',
       payment_status: paymentStatus,
+      ...(discount ? { discount } : {}),
       enrollment_type: 'self_enrolled',
       enrollment_token: enrollmentToken,
       token_expires_at: tokenExpiresAt.toISOString(),
@@ -265,7 +271,8 @@ export async function POST(request: NextRequest) {
             paymentPlan,
             totalAmount,
             new Date(), // Start immediately for public enrollments
-            product.currency
+            product.currency,
+            discount
           );
 
           const { error: schedulesError } = await adminClient

@@ -159,7 +159,7 @@ export default function TemplateEditorPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-5 p-4 pb-28 md:p-6 md:pb-28" dir={direction}>
+      <div className="w-full space-y-5 p-4 pb-28 md:p-6 md:pb-28" dir={direction}>
         <Link href={COMMS.templates} className="inline-flex min-h-9 items-center gap-1.5 text-sm font-medium text-primary hover:underline">
           <Back className="h-4 w-4" aria-hidden />
           {t('admin.comms.editor.back', 'Communications · Templates')}

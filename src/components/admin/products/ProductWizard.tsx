@@ -22,7 +22,8 @@ import { SaveBar, saveBarText, useLeaveGuard } from '@/components/admin/notifica
 import { SubscriptionPriceSection } from './SubscriptionPriceSection';
 import { CoachingServiceFields } from './CoachingServiceFields';
 import { ProductImageField } from './ProductImageField';
-import { TypePicture } from '@/components/admin/plans/TypePicture';
+import { ProductDiscountFields } from './ProductDiscountFields';
+import { PricingSummary } from './PricingSummary';
 import { emailsForForm, emailsForSave } from '@/lib/enroll/noEmail';
 import { PLAN_TONE } from '@/components/admin/plans/planFormat';
 import { EMPTY_FUTURE_PRICE, FuturePriceFields, checkFuturePrice, type FuturePriceDraft } from './FuturePriceFields';
@@ -48,8 +49,6 @@ import {
   Info,
   Check,
   X,
-  PenLine,
-  ListChecks,
 } from 'lucide-react';
 
 
@@ -70,6 +69,15 @@ const CUSTOM_MODELS: { model: PaymentModel; picture: 'one_time' | 'deposit' | 's
 /** Free and "paid outside the portal" products have no price. */
 const hasNoPrice = (model: PaymentModel) => model === 'free' || model === 'external';
 
+/** A sale price that is on must be more than 0 and lower than the price. */
+function checkSalePrice(data: ProductFormData, t: (key: string, fallback: string) => string): string | null {
+  if (hasNoPrice(data.payment_model) || data.payment_model === 'per_session') return null;
+  if (data.sale_price === null || data.sale_price === undefined) return null;
+  if (!(data.sale_price > 0)) return t('products.discounts.saleRequired', 'Enter the sale price, or turn the sale off');
+  if (data.price && data.sale_price >= data.price) return t('products.discounts.saleLower', 'The sale price must be lower than the price');
+  return null;
+}
+
 /** Which step each check belongs to, so Save can open the step with the problem. */
 const ERROR_STEP: Record<string, StepId> = {
   title: 'basic',
@@ -78,6 +86,7 @@ const ERROR_STEP: Record<string, StepId> = {
   contains_courses: 'content',
   session_count: 'content',
   price: 'pricing',
+  sale_price: 'pricing',
   session_amount: 'pricing',
   deposit_type: 'pricing',
   deposit_percentage: 'pricing',
@@ -191,6 +200,72 @@ export function ProductWizard({ product, onSave, t }: {
     formDataRef.current = formData;
   }, [formData]);
 
+  // ----- Pricing step (approved mockup "שלב מחיר: הפריסה החדשה") -----
+  const pricingCard = 'space-y-3.5 rounded-2xl border border-border bg-card p-4 sm:p-5';
+  const pricingTitle = 'm-0 text-[17px] font-bold [font-family:inherit]';
+  const foldButton = 'inline-flex min-h-11 shrink-0 items-center rounded-lg border border-border bg-card px-4 text-sm font-semibold text-primary hover:bg-muted';
+  const choiceTile = (on: boolean) =>
+    `relative flex min-h-[76px] flex-col justify-center gap-0.5 rounded-xl border p-3 pe-8 text-start transition-colors ${
+      on ? 'border-primary bg-primary/5 shadow-[inset_0_0_0_1px_hsl(var(--primary))]' : 'border-border hover:border-primary/40'
+    }`;
+  // A payment type of its own. Coming from "several options" clears the chosen plans, as before.
+  const pickModel = (model: PaymentModel) => {
+    if (configMode === 'template') {
+      setConfigMode('custom');
+      setUseTemplates(false);
+      setFormData((f) => ({ ...f, default_payment_plan_id: undefined, alternative_payment_plan_ids: [], payment_model: model, payment_plan: {} }));
+    } else if (formData.payment_model !== model) {
+      setFormData((f) => ({ ...f, payment_model: model, payment_plan: {} }));
+    } else return;
+    setValidationErrors({});
+  };
+  // Several options from the existing plans. Clears the own payment type's settings, as before.
+  const pickTemplates = () => {
+    if (configMode === 'template') return;
+    setConfigMode('template');
+    setUseTemplates(true);
+    setValidationErrors({});
+    setFormData((f) => ({ ...f, payment_model: 'one_time', payment_plan: {} }));
+  };
+  // The first payment date: a small link until it is used.
+  const [showFirstDate, setShowFirstDate] = useState(false);
+  const renderFirstDate = (id: string, help: string) =>
+    showFirstDate || formData.payment_start_date ? (
+      <div className="space-y-1.5 border-t border-border pt-3.5">
+        <Label htmlFor={id} suppressHydrationWarning>
+          {t('products.planCards.firstDate', 'First payment date')}{' '}
+          <span className="text-xs font-medium text-muted-foreground">· {t('common.optional', 'Optional')}</span>
+        </Label>
+        <Input
+          type="date"
+          id={id}
+          value={formData.payment_start_date || ''}
+          onChange={(e) => setFormData({ ...formData, payment_start_date: e.target.value || undefined })}
+          min={new Date().toISOString().split('T')[0]}
+          className={`max-w-[220px] ${isRtl ? 'text-right' : 'text-left'}`}
+        />
+        <p className="text-[13px] text-muted-foreground" suppressHydrationWarning>{help}</p>
+      </div>
+    ) : (
+      <button type="button" onClick={() => setShowFirstDate(true)} className="min-h-10 text-sm font-semibold text-primary hover:underline">
+        + {t('products.pricing.addFirstDate', 'A date for the first payment (optional)')}
+      </button>
+    );
+  // Sale price and coupons: not where nothing is charged here.
+  const canDiscount = !(configMode === 'custom' && (hasNoPrice(formData.payment_model) || formData.payment_model === 'per_session'));
+  const [openDiscounts, setOpenDiscounts] = useState(false);
+  const [openPriceChange, setOpenPriceChange] = useState(false);
+  // An error inside a folded part opens it, so the reason shows by the field.
+  const discountsOpen = openDiscounts || !!validationErrors.sale_price;
+  const priceChangeOpen = openPriceChange || Object.keys(validationErrors).some((k) => k.startsWith('future_') && validationErrors[k]);
+  const saleOnNow = formData.sale_price != null && Number(formData.sale_price) > 0;
+  const discountSummary = [
+    saleOnNow
+      ? t('products.pricing.saleIs', 'Sale: {price}').replace('{price}', `${Number(formData.sale_price).toLocaleString()} ${businessCurrency}`)
+      : t('products.pricing.noSale', 'No sale'),
+    formData.allow_coupons ? t('products.pricing.couponsOn', 'Coupon codes on') : t('products.pricing.couponsOff', 'Coupon codes off'),
+  ].join(' · ');
+
   // Handle tab change with validation
   const handleTabChange = useCallback((newTab: string) => {
     // Don't validate if user is just clicking on current tab
@@ -230,6 +305,8 @@ export function ProductWizard({ product, onSave, t }: {
       if (!hasNoPrice(currentFormData.payment_model) && (!currentFormData.price || currentFormData.price <= 0)) {
         errors.price = t('products.validation.price_required', 'Price is required for paid products');
       }
+      const saleError = checkSalePrice(currentFormData, t);
+      if (saleError) errors.sale_price = saleError;
 
       // Payment plan validation
       if (currentFormData.payment_model === 'deposit_then_plan') {
@@ -302,6 +379,10 @@ export function ProductWizard({ product, onSave, t }: {
         currency: product.currency || 'USD',
         payment_plan: product.payment_plan || {},
         payment_start_date: product.payment_start_date ? product.payment_start_date.split('T')[0] : undefined,
+        sale_price: product.sale_price ?? null,
+        sale_ends_at: product.sale_ends_at ?? null,
+        sale_label: product.sale_label ?? null,
+        allow_coupons: !!product.allow_coupons,
         default_payment_plan_id: product.default_payment_plan_id,
         // The plan list holds every plan the client can choose, the main one first.
         alternative_payment_plan_ids:
@@ -454,6 +535,8 @@ export function ProductWizard({ product, onSave, t }: {
     if (!hasNoPrice(formData.payment_model) && (!formData.price || formData.price <= 0)) {
       errors.price = t('products.validation.price_required', 'Price is required for paid products');
     }
+    const saleError = checkSalePrice(formData, t);
+    if (saleError) errors.sale_price = saleError;
 
     if (formData.payment_model === 'deposit_then_plan') {
       const plan = formData.payment_plan || {};
@@ -515,6 +598,13 @@ export function ProductWizard({ product, onSave, t }: {
     const cleanedData = emailsForSave({ ...formData }) as ProductFormData;
     if (hasNoPrice(formData.payment_model)) {
       cleanedData.price = undefined;
+    }
+    // No sale price or coupons where nothing is charged here.
+    if (hasNoPrice(formData.payment_model) || formData.payment_model === 'per_session') {
+      cleanedData.sale_price = null;
+      cleanedData.sale_ends_at = null;
+      cleanedData.sale_label = null;
+      cleanedData.allow_coupons = false;
     }
     // With plan templates, the product must say how it is paid: the first
     // chosen plan is the default when none is set, and a subscription default
@@ -824,304 +914,294 @@ export function ProductWizard({ product, onSave, t }: {
         </TabsContent>
 
         {/* Pricing Tab */}
-        <TabsContent value="pricing" className="space-y-4 mt-4">
-          {/* Price and Currency - Always at top */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {formData.payment_model === 'external' ? (
-              <div className="flex items-start gap-2 rounded-xl bg-muted/60 px-3 py-2.5 text-[13px] text-muted-foreground">
-                <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-                <span suppressHydrationWarning>
-                  {t('products.pricing.externalNote', 'Paid outside the portal: no price is needed. Clients are enrolled from the admin only, and are never asked to pay here.')}
-                </span>
-              </div>
-            ) : (
-            <div>
-              <Label htmlFor="price" suppressHydrationWarning>{t('products.price', 'Price')} *</Label>
-              <Input
-                id="price"
-                type="number"
-                min="0"
-                step="0.01"
-                value={formData.price || ''}
-                readOnly={sessionTotal != null}
-                aria-readonly={sessionTotal != null}
-                onChange={(e) => {
-                  if (sessionTotal != null) return;
-                  setFormData({ ...formData, price: parseFloat(e.target.value) || 0 });
-                  if (validationErrors.price) {
-                    setValidationErrors({ ...validationErrors, price: '' });
-                  }
-                }}
-                className={`${isRtl ? 'text-right' : 'text-left'} ${validationErrors.price ? 'border-destructive' : ''} ${sessionTotal != null ? 'bg-muted/50 font-semibold' : ''}`}
-              />
-              {validationErrors.price && (
-                <p className={`text-sm text-destructive mt-1 ${isRtl ? 'text-right' : 'text-left'}`}>
-                  {validationErrors.price}
-                </p>
-              )}
-              {/* Pay per session: the total follows the plan and the number of sessions. */}
-              {perSessionPrice != null && !validationErrors.price && (
-                <p className={`mt-1 text-xs text-muted-foreground ${isRtl ? 'text-right' : 'text-left'}`} suppressHydrationWarning>
-                  {sessionTotal != null
-                    ? t('products.pricing.perSessionTotal', '{count} sessions × {price} per session, from the payment plan')
-                        .replace('{count}', String(formData.session_count))
-                        .replace('{price}', `${perSessionPrice.toLocaleString()} ${businessCurrency}`)
-                    : t('products.pricing.perSessionNeedsCount', 'Set the number of sessions in Content, and the total is worked out from the payment plan.')}
-                </p>
-              )}
-            </div>
-            )}
-            <div>
-              {/* Every price is in the business currency (Organization settings). */}
-              <Label htmlFor="currency" suppressHydrationWarning>{t('products.currency', 'Currency')}</Label>
-              <div id="currency" dir="ltr" className="flex h-10 items-center rounded-md border border-input bg-muted/50 px-3 text-sm font-semibold">
-                {businessCurrency}
-              </div>
-              <p className={`mt-1 text-xs text-muted-foreground ${isRtl ? 'text-right' : 'text-left'}`} suppressHydrationWarning>
-                {t('products.currencyFromSettings', 'Set for the whole business in Organization settings')}
-              </p>
-            </div>
-          </div>
-
-          {/* How the product is paid: set here, or existing plans. Two cards side by side. */}
-          <div>
-            <Label suppressHydrationWarning>{t('products.pricing.howPaid', 'How is this product paid?')}</Label>
-            <div className="mt-2 grid gap-2.5 sm:grid-cols-2" role="radiogroup">
-              {(
-                [
-                  ['custom', PenLine, t('products.pricing.create_custom', 'Create Custom Plan'), t('products.pricing.create_custom_desc', 'Define payment terms directly for this product')],
-                  ['template', ListChecks, t('products.pricing.use_template', 'Use Existing Payment Plan Template'), t('products.pricing.use_template_desc', 'Select from pre-configured payment plans')],
-                ] as const
-              ).map(([mode, Icon, title, text]) => {
-                const on = configMode === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    onClick={() => {
-                      if (on) return;
-                      setConfigMode(mode);
-                      setUseTemplates(mode === 'template');
-                      setValidationErrors({});
-                      // Switching clears the other way's settings.
-                      setFormData(
-                        mode === 'custom'
-                          ? { ...formData, default_payment_plan_id: undefined, alternative_payment_plan_ids: [] }
-                          : { ...formData, payment_model: 'one_time', payment_plan: {} },
-                      );
-                    }}
-                    className={`relative flex items-center gap-3 rounded-[14px] border p-3.5 text-start transition-colors ${
-                      on ? 'border-primary bg-primary/5 shadow-[inset_0_0_0_1px_hsl(var(--primary))]' : 'border-border hover:border-primary/40'
-                    }`}
-                  >
-                    <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${on ? 'bg-primary text-primary-foreground' : 'bg-primary/10 text-primary'}`} aria-hidden>
-                      <Icon className="h-5 w-5" />
-                    </span>
-                    <span className="min-w-0 flex-1 pe-6">
-                      <span className="block font-bold" suppressHydrationWarning>{title}</span>
-                      <span className="block text-[13px] text-muted-foreground" suppressHydrationWarning>{text}</span>
-                    </span>
-                    {on && (
-                      <span className="absolute end-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-primary text-primary-foreground" aria-hidden>
-                        <Check className="h-4 w-4" />
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Custom Plan Configuration */}
-          {configMode === 'custom' && (
-            <>
-              {/* Payment Type: cards with a small picture of how the payments spread. */}
-              <div>
-                <Label suppressHydrationWarning>{t('products.pricing.payment_type', 'Payment Type')} *</Label>
-                <div className="mt-2 grid gap-2.5 sm:grid-cols-2" role="radiogroup">
-                  {CUSTOM_MODELS.map(({ model, picture, name, text }) => {
-                    const on = formData.payment_model === model;
+        <TabsContent value="pricing" className="mt-4">
+          {/* Approved mockup "שלב מחיר: הפריסה החדשה": one question, the price, the
+              terms of the chosen type, extras folded, and a summary column. */}
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+            <div className="min-w-0 space-y-4">
+              {/* 1 · How the client pays: the payment types and "several options" in one list */}
+              <section className={pricingCard}>
+                <h3 className={pricingTitle} suppressHydrationWarning>
+                  1 · {t('products.pricing.howClientPays', 'How does the client pay?')}
+                </h3>
+                <div className="grid grid-cols-1 gap-2.5 min-[480px]:grid-cols-2 xl:grid-cols-4" role="radiogroup" aria-label={t('products.pricing.howClientPays', 'How does the client pay?')}>
+                  {CUSTOM_MODELS.map(({ model, name, text }) => {
+                    const on = configMode === 'custom' && formData.payment_model === model;
                     return (
-                      <button
-                        key={model}
-                        type="button"
-                        role="radio"
-                        aria-checked={on}
-                        onClick={() => {
-                          if (on) return;
-                          setFormData({ ...formData, payment_model: model, payment_plan: {} });
-                          setValidationErrors({});
-                        }}
-                        className={`relative flex items-center gap-4 rounded-[14px] border p-3.5 text-start transition-colors ${
-                          on ? 'border-primary bg-primary/5 shadow-[inset_0_0_0_1px_hsl(var(--primary))]' : 'border-border hover:border-primary/40'
-                        }`}
-                      >
-                        <span className={`grid h-14 w-20 shrink-0 place-items-center rounded-xl ${PLAN_TONE[picture]?.tile ?? 'bg-muted text-muted-foreground'}`}>
-                          <TypePicture type={picture} />
-                        </span>
-                        <span className="min-w-0 flex-1 pe-6">
-                          <span className="block font-bold" suppressHydrationWarning>{t(name[0], name[1])}</span>
-                          <span className="block text-[13px] text-muted-foreground" suppressHydrationWarning>{t(text[0], text[1])}</span>
-                        </span>
+                      <button key={model} type="button" role="radio" aria-checked={on} onClick={() => pickModel(model)} className={choiceTile(on)}>
+                        <span className={`block text-[15px] font-bold ${on ? 'text-primary' : ''}`} suppressHydrationWarning>{t(name[0], name[1])}</span>
+                        <span className="block text-[12.5px] leading-snug text-muted-foreground" suppressHydrationWarning>{t(text[0], text[1])}</span>
                         {on && (
-                          <span className="absolute end-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-primary text-primary-foreground" aria-hidden>
-                            <Check className="h-4 w-4" />
+                          <span className="absolute end-2.5 top-2.5 grid h-5 w-5 place-items-center rounded-full bg-primary text-primary-foreground" aria-hidden>
+                            <Check className="h-3.5 w-3.5" />
                           </span>
                         )}
                       </button>
                     );
                   })}
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={configMode === 'template'}
+                    onClick={pickTemplates}
+                    className={`${choiceTile(configMode === 'template')} min-[480px]:col-span-2 ${configMode === 'template' ? '' : 'border-dashed'}`}
+                  >
+                    <span className={`block text-[15px] font-bold ${configMode === 'template' ? 'text-primary' : ''}`} suppressHydrationWarning>
+                      {t('products.pricing.severalOptions', 'Several options for the client to choose')}
+                    </span>
+                    <span className="block text-[12.5px] leading-snug text-muted-foreground" suppressHydrationWarning>
+                      {t('products.pricing.severalOptionsText', 'From your existing payment plans (e.g. monthly or yearly)')}
+                    </span>
+                    {configMode === 'template' && (
+                      <span className="absolute end-2.5 top-2.5 grid h-5 w-5 place-items-center rounded-full bg-primary text-primary-foreground" aria-hidden>
+                        <Check className="h-3.5 w-3.5" />
+                      </span>
+                    )}
+                  </button>
                 </div>
-              </div>
+              </section>
 
-              {/* Pay as you go: the price of one session; the product total is sessions x this. */}
-              {formData.payment_model === 'per_session' && (
-                <div className="max-w-xs">
-                  <Label htmlFor="session_amount" suppressHydrationWarning>{t('admin.payments.plans.form.pricePerSession', 'Price per session')} *</Label>
-                  <Input
-                    id="session_amount"
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    value={formData.payment_plan?.session_amount ?? ''}
-                    onChange={(e) => {
-                      const v = e.target.value === '' ? undefined : Number(e.target.value);
-                      setFormData({ ...formData, payment_plan: { ...(formData.payment_plan || {}), session_amount: v } });
-                      if (validationErrors.session_amount) setValidationErrors({ ...validationErrors, session_amount: '' });
-                    }}
-                    placeholder="175"
-                    className={`${isRtl ? 'text-right' : 'text-left'} ${validationErrors.session_amount ? 'border-destructive' : ''}`}
-                  />
-                  {validationErrors.session_amount ? (
-                    <p className={`text-sm text-destructive mt-1 ${isRtl ? 'text-right' : 'text-left'}`}>{validationErrors.session_amount}</p>
-                  ) : (
-                    <p className={`mt-1 text-xs text-muted-foreground ${isRtl ? 'text-right' : 'text-left'}`} suppressHydrationWarning>
-                      {t('products.pricing.perSessionHelp', 'Nothing is charged at enrollment: the card is saved, and each session is charged after it is held.')}
+              {/* 2 · Price (not for free products) */}
+              {formData.payment_model !== 'free' || configMode === 'template' ? (
+                <section className={pricingCard}>
+                  <h3 className={pricingTitle} suppressHydrationWarning>
+                    2 · {t('products.price', 'Price')}
+                  </h3>
+                  {configMode === 'custom' && formData.payment_model === 'external' ? (
+                    <p className="m-0 flex items-start gap-2 text-[13.5px] text-muted-foreground">
+                      <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                      <span suppressHydrationWarning>
+                        {t('products.pricing.externalNote', 'Paid outside the portal: no price is needed. Clients are enrolled from the admin only, and are never asked to pay here.')}
+                      </span>
                     </p>
+                  ) : (
+                    <div className="max-w-xs">
+                      <Label htmlFor="price" suppressHydrationWarning>
+                        {formData.payment_model === 'per_session' && configMode === 'custom'
+                          ? t('products.pricing.totalPrice', 'Total price')
+                          : t('products.pricing.fullPrice', 'Full price')}{' '}
+                        *
+                      </Label>
+                      <div className={`mt-1.5 flex items-stretch overflow-hidden rounded-lg border ${validationErrors.price ? 'border-destructive' : 'border-input'}`}>
+                        <Input
+                          id="price"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={formData.price || ''}
+                          readOnly={sessionTotal != null}
+                          aria-readonly={sessionTotal != null}
+                          aria-invalid={!!validationErrors.price}
+                          aria-describedby="price_help"
+                          onChange={(e) => {
+                            if (sessionTotal != null) return;
+                            setFormData({ ...formData, price: parseFloat(e.target.value) || 0 });
+                            if (validationErrors.price) setValidationErrors({ ...validationErrors, price: '' });
+                          }}
+                          className={`h-11 rounded-none border-0 text-[17px] font-bold focus-visible:ring-0 ${isRtl ? 'text-right' : 'text-left'} ${sessionTotal != null ? 'bg-muted/50' : ''}`}
+                        />
+                        <span dir="ltr" className="flex items-center bg-muted/60 px-3 text-sm font-bold text-muted-foreground" title={t('products.currencyFromSettings', 'Set for the whole business in Organization settings')}>
+                          {businessCurrency}
+                        </span>
+                      </div>
+                      <div id="price_help">
+                        {validationErrors.price ? (
+                          <p className="mt-1 text-sm text-destructive">{validationErrors.price}</p>
+                        ) : perSessionPrice != null ? (
+                          <p className="mt-1 text-xs text-muted-foreground" suppressHydrationWarning>
+                            {sessionTotal != null
+                              ? t('products.pricing.perSessionTotal', '{count} sessions × {price} per session, from the payment plan')
+                                  .replace('{count}', String(formData.session_count))
+                                  .replace('{price}', `${perSessionPrice.toLocaleString()} ${businessCurrency}`)
+                              : t('products.pricing.perSessionNeedsCount', 'Set the number of sessions in Content, and the total is worked out from the payment plan.')}
+                          </p>
+                        ) : (
+                          <p className="mt-1 text-xs text-muted-foreground" suppressHydrationWarning>
+                            {t('products.currencyFromSettings', 'Set for the whole business in Organization settings')}
+                          </p>
+                        )}
+                      </div>
+                    </div>
                   )}
-                </div>
+                </section>
+              ) : null}
+
+              {/* 3 · The terms of the chosen type */}
+              {configMode === 'custom' && formData.payment_model === 'per_session' && (
+                <section className={pricingCard}>
+                  <h3 className={pricingTitle} suppressHydrationWarning>
+                    3 · {t('products.pricing.termsTitle', 'Payment terms')}
+                  </h3>
+                  <div className="max-w-xs">
+                    <Label htmlFor="session_amount" suppressHydrationWarning>{t('admin.payments.plans.form.pricePerSession', 'Price per session')} *</Label>
+                    <Input
+                      id="session_amount"
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      value={formData.payment_plan?.session_amount ?? ''}
+                      onChange={(e) => {
+                        const v = e.target.value === '' ? undefined : Number(e.target.value);
+                        setFormData({ ...formData, payment_plan: { ...(formData.payment_plan || {}), session_amount: v } });
+                        if (validationErrors.session_amount) setValidationErrors({ ...validationErrors, session_amount: '' });
+                      }}
+                      placeholder="175"
+                      aria-invalid={!!validationErrors.session_amount}
+                      className={`mt-1.5 ${isRtl ? 'text-right' : 'text-left'} ${validationErrors.session_amount ? 'border-destructive' : ''}`}
+                    />
+                    {validationErrors.session_amount ? (
+                      <p className="mt-1 text-sm text-destructive">{validationErrors.session_amount}</p>
+                    ) : (
+                      <p className="mt-1 text-xs text-muted-foreground" suppressHydrationWarning>
+                        {t('products.pricing.perSessionHelp', 'Nothing is charged at enrollment: the card is saved, and each session is charged after it is held.')}
+                      </p>
+                    )}
+                  </div>
+                </section>
               )}
 
-              {/* Payment Plan Configuration Component */}
-              {!hasNoPrice(formData.payment_model) && formData.payment_model !== 'one_time' && formData.payment_model !== 'per_session' && (
-                <PaymentPlanConfigComponent
-                  value={formData.payment_plan}
-                  onChange={(config) => setFormData({ ...formData, payment_plan: config })}
-                  paymentModel={formData.payment_model}
-                  productPrice={formData.price || 0}
-                  currency={businessCurrency}
-                  startDate={formData.payment_start_date}
-                  errors={validationErrors}
-                  t={t}
-                />
-              )}
-
-              {/* First payment date (payments and memberships): optional, same as with existing plans. */}
-              {(formData.payment_model === 'deposit_then_plan' || formData.payment_model === 'subscription') && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="payment_start_date" suppressHydrationWarning>
-                    {t('products.planCards.firstDate', 'First payment date')}{' '}
-                    <span className="text-xs font-medium text-muted-foreground">· {t('common.optional', 'Optional')}</span>
-                  </Label>
-                  <Input
-                    type="date"
-                    id="payment_start_date"
-                    value={formData.payment_start_date || ''}
-                    onChange={(e) => setFormData({ ...formData, payment_start_date: e.target.value || undefined })}
-                    min={new Date().toISOString().split('T')[0]}
-                    className={`max-w-[220px] ${isRtl ? 'text-right' : 'text-left'}`}
+              {configMode === 'custom' && (formData.payment_model === 'deposit_then_plan' || formData.payment_model === 'subscription') && (
+                <section className={pricingCard}>
+                  <h3 className={pricingTitle} suppressHydrationWarning>
+                    3 · {formData.payment_model === 'subscription' ? t('products.pricing.membershipTitle', 'The membership') : t('products.pricing.spreadTitle', 'Spreading the payments')}
+                  </h3>
+                  <PaymentPlanConfigComponent
+                    value={formData.payment_plan}
+                    onChange={(config) => setFormData({ ...formData, payment_plan: config })}
+                    paymentModel={formData.payment_model}
+                    productPrice={formData.price || 0}
+                    currency={businessCurrency}
+                    startDate={formData.payment_start_date}
+                    errors={validationErrors}
+                    hidePreview
+                    t={t}
                   />
-                  <p className="text-[13px] text-muted-foreground" suppressHydrationWarning>
-                    {formData.payment_model === 'deposit_then_plan'
+                  {renderFirstDate(
+                    'payment_start_date',
+                    formData.payment_model === 'deposit_then_plan'
                       ? t('products.customPlan.firstDateHelp', 'With a date, the first payment of every new enrollment is on it, and the preview dates follow it. Without one, the first payment is on the day the client enrolls.')
-                      : t('products.customPlan.firstDateHelpSub', 'With a date, the first charge of every new enrollment is on it. Without one, it is on the day the client enrolls.')}
-                  </p>
-                </div>
-              )}
-            </>
-          )}
-
-          {/* Existing plans: cards with what the client pays, one of them the main plan. */}
-          {configMode === 'template' && (
-            <>
-              {product && enrollmentStats && enrollmentStats.total > 0 && (
-                <div className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2.5 text-[13px] text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-                  <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-                  <span>
-                    <span className="block font-bold" suppressHydrationWarning>
-                      {t('products.planCards.onlyNew', 'Changes here apply only to new enrollments')}
-                    </span>
-                    <span suppressHydrationWarning>
-                      {[
-                        enrollmentStats.active_enrollments > 0
-                          ? t('products.payment_plans.active_enrollments_using_plans', 'Active enrollments using current plans: {count}').replace('{count}', String(enrollmentStats.active_enrollments))
-                          : '',
-                        enrollmentStats.pending_invitations > 0
-                          ? t('products.payment_plans.pending_invitations', 'Pending invitations: {count}').replace('{count}', String(enrollmentStats.pending_invitations))
-                          : '',
-                        t('products.planCards.keepTerms', 'They keep their own terms.'),
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                  </span>
-                </div>
+                      : t('products.customPlan.firstDateHelpSub', 'With a date, the first charge of every new enrollment is on it. Without one, it is on the day the client enrolls.'),
+                  )}
+                </section>
               )}
 
-              <PaymentPlanSelector
-                defaultPlanId={formData.default_payment_plan_id}
-                onDefaultPlanIdChange={(planId) => setFormData((f) => ({ ...f, default_payment_plan_id: planId }))}
-                alternativePlanIds={formData.alternative_payment_plan_ids}
-                onAlternativePlanIdsChange={(planIds) => {
-                  setFormData((f) => ({ ...f, alternative_payment_plan_ids: planIds }));
-                  if (planIds.length && validationErrors.payment_plans) setValidationErrors((x) => ({ ...x, payment_plans: '' }));
-                }}
-                productPrice={formData.price}
+              {configMode === 'template' && (
+                <section className={pricingCard}>
+                  <h3 className={pricingTitle} suppressHydrationWarning>
+                    3 · {t('products.pricing.optionsTitle', 'The options the client will see')}
+                  </h3>
+                  <PaymentPlanSelector
+                    defaultPlanId={formData.default_payment_plan_id}
+                    onDefaultPlanIdChange={(planId) => setFormData((f) => ({ ...f, default_payment_plan_id: planId }))}
+                    alternativePlanIds={formData.alternative_payment_plan_ids}
+                    onAlternativePlanIdsChange={(planIds) => {
+                      setFormData((f) => ({ ...f, alternative_payment_plan_ids: planIds }));
+                      if (planIds.length && validationErrors.payment_plans) setValidationErrors((x) => ({ ...x, payment_plans: '' }));
+                    }}
+                    productPrice={formData.price}
+                    currency={businessCurrency}
+                    error={validationErrors.payment_plans}
+                    t={t}
+                  />
+                  {renderFirstDate(
+                    'template_payment_start_date',
+                    t(
+                      'products.planCards.firstDateHelp',
+                      'With a date, the first payment of every new enrollment is on it. Without one, the first payment is on the day the client enrolls. Not used by per-session plans.',
+                    ),
+                  )}
+                </section>
+              )}
+
+              {/* More options, folded: discounts and a scheduled membership price */}
+              {(canDiscount || isSubscription) && (
+                <section className="overflow-hidden rounded-2xl border border-border bg-card">
+                  <h3 className="m-0 border-b border-border px-4 py-3 text-[15px] font-bold text-muted-foreground [font-family:inherit] sm:px-5" suppressHydrationWarning>
+                    {t('products.pricing.moreOptions', 'More options')}
+                  </h3>
+                  {canDiscount && (
+                    <div className="border-b border-border px-4 py-3.5 last:border-b-0 sm:px-5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="m-0 font-bold" suppressHydrationWarning>{t('products.discounts.title', 'Discounts')}</p>
+                          <p className="m-0 text-[13.5px] text-muted-foreground">{discountSummary}</p>
+                        </div>
+                        <button type="button" onClick={() => setOpenDiscounts((v) => !v)} aria-expanded={discountsOpen} className={foldButton}>
+                          {discountsOpen ? t('products.pricing.close', 'Close') : t('products.pricing.change', 'Change')}
+                        </button>
+                      </div>
+                      {discountsOpen && (
+                        <div className="mt-3.5">
+                          <ProductDiscountFields
+                            value={formData}
+                            currency={businessCurrency}
+                            error={validationErrors.sale_price}
+                            hideTitle
+                            onChange={(patch) => {
+                              setFormData((prev) => ({ ...prev, ...patch }));
+                              if (validationErrors.sale_price && 'sale_price' in patch) setValidationErrors((prev) => ({ ...prev, sale_price: '' }));
+                            }}
+                            t={t}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {isSubscription && (
+                    <div className="px-4 py-3.5 sm:px-5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="m-0 font-bold" suppressHydrationWarning>{t('products.pricing.priceChange', 'Scheduled price change')}</p>
+                          <p className="m-0 text-[13.5px] text-muted-foreground" suppressHydrationWarning>
+                            {t('products.pricing.priceChangeText', 'Memberships only: a new price from a date you choose')}
+                          </p>
+                        </div>
+                        <button type="button" onClick={() => setOpenPriceChange((v) => !v)} aria-expanded={priceChangeOpen} className={foldButton}>
+                          {priceChangeOpen ? t('products.pricing.close', 'Close') : t('products.pricing.change', 'Change')}
+                        </button>
+                      </div>
+                      {priceChangeOpen && (
+                        <div className="mt-3.5">
+                          {product ? (
+                            <SubscriptionPriceSection productId={product.id} refreshKey={`${saveCount}|${ownPricePlanId ? membershipPrice : ''}`} />
+                          ) : (
+                            <FuturePriceFields
+                              draft={futurePrice}
+                              onChange={setFuturePrice}
+                              currentPrice={membershipPrice}
+                              currency={businessCurrency}
+                              errors={validationErrors}
+                              clearError={(k) => validationErrors[k] && setValidationErrors((x) => ({ ...x, [k]: '' }))}
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
+
+            {/* What the client pays (beside on a wide screen, below on a phone) */}
+            <aside className="lg:sticky lg:top-24">
+              <PricingSummary
+                mode={configMode}
+                model={formData.payment_model}
+                price={Number(formData.price) || 0}
+                plan={formData.payment_plan || {}}
+                startDate={formData.payment_start_date}
+                sessionPrice={perSessionPrice}
+                sessionCount={Number(formData.session_count) || 0}
+                templateCount={templatePlanIds.length ? new Set(templatePlanIds).size : 0}
+                sale={canDiscount ? { price: formData.sale_price, endsAt: formData.sale_ends_at, label: formData.sale_label } : undefined}
+                allowCoupons={canDiscount && !!formData.allow_coupons}
+                stats={product && enrollmentStats ? { active: enrollmentStats.active_enrollments, pending: enrollmentStats.pending_invitations } : null}
                 currency={businessCurrency}
-                error={validationErrors.payment_plans}
+                language={isRtl ? 'he' : 'en'}
                 t={t}
               />
-
-              {/* First payment date: optional; without it the first payment is on the day of enrolling. */}
-              <div className="space-y-1.5">
-                <Label htmlFor="template_payment_start_date" suppressHydrationWarning>
-                  {t('products.planCards.firstDate', 'First payment date')}{' '}
-                  <span className="text-xs font-medium text-muted-foreground">· {t('common.optional', 'Optional')}</span>
-                </Label>
-                <Input
-                  type="date"
-                  id="template_payment_start_date"
-                  value={formData.payment_start_date || ''}
-                  onChange={(e) => setFormData({ ...formData, payment_start_date: e.target.value || undefined })}
-                  min={new Date().toISOString().split('T')[0]}
-                  className={`max-w-[220px] ${isRtl ? 'text-right' : 'text-left'}`}
-                />
-                <p className="text-[13px] text-muted-foreground" suppressHydrationWarning>
-                  {t(
-                    'products.planCards.firstDateHelp',
-                    'With a date, the first payment of every new enrollment is on it. Without one, the first payment is on the day the client enrolls. Not used by per-session plans.',
-                  )}
-                </p>
-              </div>
-            </>
-          )}
-
-          {/* Memberships: a future price (new product) or the scheduled changes (existing product) */}
-          {isSubscription &&
-            (product ? (
-              <SubscriptionPriceSection productId={product.id} refreshKey={`${saveCount}|${ownPricePlanId ? membershipPrice : ''}`} />
-            ) : (
-              <FuturePriceFields
-                draft={futurePrice}
-                onChange={setFuturePrice}
-                currentPrice={membershipPrice}
-                currency={businessCurrency}
-                errors={validationErrors}
-                clearError={(k) => validationErrors[k] && setValidationErrors((x) => ({ ...x, [k]: '' }))}
-              />
-            ))}
+            </aside>
+          </div>
         </TabsContent>
 
         {/* Email Templates Tab */}

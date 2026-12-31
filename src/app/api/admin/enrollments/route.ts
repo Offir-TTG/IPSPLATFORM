@@ -3,6 +3,8 @@ import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { randomUUID } from 'crypto';
 import { appliedEnrollmentTags } from '@/lib/payments/enrollmentTags';
 import { generatePaymentSchedules } from '@/lib/payments/paymentEngine';
+import { adminDiscount, discountedTotal, readDiscount, saleDiscount, type Discount } from '@/lib/payments/discount';
+import { planTotal, saveDiscountedMembership } from '@/lib/payments/discountSchedules';
 import { attachPendingChild, markRequestHandled, prepareCoaching } from '@/lib/family/coachingEnrollment';
 import { hasWorkingLink, isUniqueViolation, startOrContinue, type StartOrContinue } from '@/lib/payments/openEnrollment';
 
@@ -47,6 +49,7 @@ export async function GET(request: NextRequest) {
         payment_plan_id,
         total_amount,
         paid_amount,
+        discount,
         currency,
         status,
         payment_status,
@@ -249,6 +252,8 @@ export async function GET(request: NextRequest) {
             ? `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/enroll/${enrollment.enrollment_token}`
             : null,
         wizard_steps: wizardSteps(enrollment),
+        // A sale price, coupon or the team's discount.
+        discount: readDiscount(enrollment.discount),
         // The client cancelled it themselves in the portal ("Cancelled by client").
         cancelled_by_client: enrollment.status === 'cancelled' && !!enrollment.payment_metadata?.cancelled_by_client,
         cancellation_reason: enrollment.status === 'cancelled' ? enrollment.payment_metadata?.cancellation_reason || null : null,
@@ -362,7 +367,7 @@ export async function POST(request: NextRequest) {
     // Fetch the product to get pricing information FIRST (validate before creating user)
     const { data: product, error: productError } = await supabase
       .from('products')
-      .select('id, title, type, price, currency, payment_model, payment_plan, payment_start_date, default_payment_plan_id, alternative_payment_plan_ids')
+      .select('id, title, type, price, currency, payment_model, payment_plan, payment_start_date, default_payment_plan_id, alternative_payment_plan_ids, sale_price, sale_ends_at, sale_label')
       .eq('id', product_id)
       .single();
 
@@ -401,6 +406,22 @@ export async function POST(request: NextRequest) {
       // Product is free
       totalAmount = 0;
       paymentStatus = 'paid';
+    }
+
+    // A discount: the one the team typed, else the product's sale price.
+    // Not for free, waived or paid-outside enrollments.
+    let discount: Discount | null = null;
+    if (!waive_payment && product.payment_model !== 'external' && product.payment_model !== 'free' && totalAmount > 0) {
+      const given = adminDiscount(body.discount, Number(product.price) || 0);
+      if (given && 'error' in given) {
+        return NextResponse.json({ error: given.error }, { status: 400 });
+      }
+      discount = given ?? saleDiscount(product as any);
+      if (discount) {
+        totalAmount = discountedTotal(totalAmount, discount);
+        // A 100% discount: nothing to pay.
+        if (totalAmount === 0) paymentStatus = 'paid';
+      }
     }
 
     // MEMORY-BASED WIZARD APPROACH:
@@ -545,6 +566,7 @@ export async function POST(request: NextRequest) {
       status,
       payment_status: paymentStatus,
       payment_waived: waive_payment,
+      ...(discount ? { discount } : {}),
       is_parent: is_parent, // Parent enrollments don't grant dashboard access
       enrollment_type: 'admin_assigned',
       created_by: user.id,
@@ -723,14 +745,17 @@ export async function POST(request: NextRequest) {
 
           console.log(`[Admin Enrollment] Generating schedules with start date: ${startDate.toISOString()}`);
 
-          // Use correct function signature: (enrollmentId, tenantId, plan, totalAmount, startDate)
+          // A membership is built from the full price and each charge is
+          // discounted; other plans from the (discounted) total.
+          const scheduleBase = planTotal((paymentPlan as any).plan_type, totalAmount, Number(product.price) || 0, discount);
           const schedules = generatePaymentSchedules(
             data.id,
             adminData.tenant_id,
             paymentPlan,
-            totalAmount,
+            scheduleBase,
             startDate,
-            product.currency || 'USD'
+            product.currency || 'USD',
+            discount
           );
 
           // Insert schedules into database
@@ -744,6 +769,7 @@ export async function POST(request: NextRequest) {
               // Don't fail enrollment creation if schedule generation fails
               // Admin can manually create schedules later
             } else {
+              await saveDiscountedMembership(supabase, data.id, paymentPlan as any, scheduleBase, schedules, discount);
               console.log(`[Admin Enrollment] Created ${schedules.length} payment schedules for enrollment ${data.id}`);
             }
           }

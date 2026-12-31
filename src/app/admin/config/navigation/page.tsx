@@ -971,7 +971,7 @@ export default function NavigationPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl space-y-6 p-4 md:p-0">
+      <div className="w-full space-y-6 p-4 md:p-0">
         {/* Header */}
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="min-w-0">

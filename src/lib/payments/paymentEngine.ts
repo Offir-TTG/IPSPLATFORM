@@ -12,6 +12,7 @@ import type {
   ProcessEnrollmentResponse,
   PaymentSchedule,
 } from '@/types/payments';
+import { chargeAmount, type Discount } from './discount';
 
 /**
  * Detect which payment plan should be used for a product
@@ -229,7 +230,12 @@ export function generatePaymentSchedules(
   totalAmount: number,
   startDate: Date | undefined,
   /** The product or enrollment currency. Every schedule is charged in it. */
-  currency: string
+  currency: string,
+  /**
+   * The enrollment's discount. Only a membership uses it here (its first
+   * charge); for the other plans `totalAmount` is already the discounted total.
+   */
+  discount: Discount | null = null
 ): Omit<PaymentSchedule, 'id' | 'created_at' | 'updated_at'>[] {
   const schedules: Omit<PaymentSchedule, 'id' | 'created_at' | 'updated_at'>[] = [];
   const scheduleCurrency = (currency || 'USD').toUpperCase();
@@ -389,7 +395,7 @@ export function generatePaymentSchedules(
         payment_plan_id: plan.id,
         payment_number: 1,
         payment_type: 'subscription',
-        amount: planSubscriptionAmount(plan) ?? totalAmount,
+        amount: chargeAmount(planSubscriptionAmount(plan) ?? totalAmount, discount, 1),
         currency: scheduleCurrency,
         original_due_date: now.toISOString(),
         scheduled_date: now.toISOString(),

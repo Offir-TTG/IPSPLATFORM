@@ -103,5 +103,20 @@ export function useEnrollmentFormat() {
     return { kind: 'quiet', text: '—' };
   };
 
-  return { planName, productType, money, date, statusLabel, enrollmentStatus, paymentLabel, nextStep, daysAgo };
+  /** The discount in a few words: "Code ADLER20 · 20%", "Early bird · −$410", "Discount · 20%". */
+  const discountText = (e: Enrollment): string | null => {
+    const d = e.discount;
+    if (!d) return null;
+    const amount = d.type === 'percent' ? `${d.value}%` : `−${money(d.value, e.currency)}`;
+    const name =
+      d.source === 'coupon'
+        ? t('admin.enrollments.discount.coupon', 'Code {code}').replace('{code}', d.code || d.label || '')
+        : d.source === 'sale'
+          ? d.label || t('admin.enrollments.discount.sale', 'Sale price')
+          : t('admin.enrollments.discount.given', 'Discount');
+    const first = d.charges ? ` · ${t('admin.coupons.firstN', 'First {n} charges').replace('{n}', String(d.charges))}` : '';
+    return `${name} · ${amount}${first}`;
+  };
+
+  return { planName, productType, money, date, statusLabel, enrollmentStatus, paymentLabel, nextStep, daysAgo, discountText };
 }

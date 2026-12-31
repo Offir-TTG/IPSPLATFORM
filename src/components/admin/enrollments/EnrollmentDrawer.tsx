@@ -392,6 +392,19 @@ export function EnrollmentDrawer({
           >
             <dl className="m-0 border-b border-border px-3.5 text-sm">
               <Row label={t('admin.enrollments.table.paymentPlan', 'Payment plan')}>{f.planName(e)}</Row>
+              {e.discount && (
+                <Row label={t('admin.enrollments.drawer.discount', 'Discount')}>
+                  <span>
+                    <span className="font-semibold text-green-700 dark:text-green-400">{f.discountText(e)}</span>
+                    {e.discount.original_amount > 0 && (
+                      <span className="mt-0.5 block text-[12.5px] text-muted-foreground">
+                        {t('admin.enrollments.drawer.priceBefore', 'Price before the discount: {price}').replace('{price}', f.money(e.discount.original_amount, e.currency))}
+                      </span>
+                    )}
+                    {e.discount.reason && <span className="mt-0.5 block text-[12.5px] text-muted-foreground">{e.discount.reason}</span>}
+                  </span>
+                </Row>
+              )}
               {membership && (
                 <Row label={t('admin.enrollments.drawer.memberPrice', 'Membership price')}>
                   <span>

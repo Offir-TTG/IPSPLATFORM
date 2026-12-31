@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { deleteEnrollmentsWithCharges } from '@/lib/payments/deleteEnrollments';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { cancelEnrollment, CancelEnrollmentError } from '@/lib/payments/enrollmentService';
+import { discountedTotal, readDiscount, saleDiscount } from '@/lib/payments/discount';
 
 export const dynamic = 'force-dynamic';
 
@@ -115,7 +116,7 @@ export async function PATCH(
     // Get current enrollment to check status
     const { data: currentEnrollment, error: fetchError } = await supabase
       .from('enrollments')
-      .select('status')
+      .select('status, product_id, discount, total_amount')
       .eq('id', enrollmentId)
       .eq('tenant_id', userData.tenant_id)
       .single();
@@ -138,7 +139,7 @@ export async function PATCH(
     // Fetch product to get pricing information
     const { data: product, error: productError } = await supabase
       .from('products')
-      .select('id, price, currency, payment_model')
+      .select('id, price, currency, payment_model, sale_price, sale_ends_at, sale_label')
       .eq('id', product_id)
       .eq('tenant_id', userData.tenant_id)
       .single();
@@ -158,10 +159,18 @@ export async function PATCH(
       totalAmount = product.price || 0;
     }
 
+    // A discount: the same product keeps the one it has; another product
+    // starts fresh, with its sale price if it has one.
+    const kept = (currentEnrollment as any).product_id === product_id ? readDiscount((currentEnrollment as any).discount) : null;
+    const found = totalAmount > 0 && product.payment_model !== 'external' ? kept ?? saleDiscount(product as any) : null;
+    const discount = found ? { ...found, original_amount: totalAmount } : null;
+    if (discount) totalAmount = discountedTotal(totalAmount, discount);
+
     // Update enrollment
     const updateData: any = {
       product_id,
       total_amount: totalAmount,
+      ...(discount || (currentEnrollment as any).discount ? { discount } : {}),
       currency,
       payment_status: totalAmount === 0 ? 'paid' : 'pending',
       updated_at: new Date().toISOString(),

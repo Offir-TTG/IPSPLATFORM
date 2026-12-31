@@ -2,6 +2,8 @@ import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { deleteEnrollmentsWithCharges } from '@/lib/payments/deleteEnrollments';
 import { detectPaymentPlan, generatePaymentSchedules } from './paymentEngine';
 import { getProduct } from './productService';
+import { readDiscount } from './discount';
+import { planTotal, saveDiscountedMembership } from './discountSchedules';
 import { Product, PaymentPlan, PaymentSchedule } from '@/types/payments';
 import type Stripe from 'stripe';
 import { getStripeClient } from './getStripeClient';
@@ -563,8 +565,8 @@ export async function getEnrollmentPaymentDetails(
       // A membership pays today's price (a scheduled change may have moved it
       // since the signup link was made); the enrollment's total follows.
       const currentPrice = Number((product as any).price);
-      const firstTotal =
-        paymentPlan?.plan_type === 'subscription' && currentPrice > 0 ? currentPrice : enrollment.total_amount;
+      const discount = readDiscount(enrollment.discount);
+      const firstTotal = planTotal(paymentPlan?.plan_type, enrollment.total_amount, currentPrice, discount);
       if (firstTotal !== enrollment.total_amount) {
         await supabase.from('enrollments').update({ total_amount: firstTotal }).eq('id', enrollment_id);
         enrollment.total_amount = firstTotal;
@@ -576,7 +578,8 @@ export async function getEnrollmentPaymentDetails(
         paymentPlan,
         firstTotal,
         startDate,
-        enrollment.currency || product.currency
+        enrollment.currency || product.currency,
+        discount
       );
 
       if (generatedSchedules && generatedSchedules.length > 0) {
@@ -588,6 +591,8 @@ export async function getEnrollmentPaymentDetails(
 
         if (!scheduleError && insertedSchedules) {
           schedules = insertedSchedules;
+          await saveDiscountedMembership(supabase, enrollment_id, paymentPlan as any, firstTotal, insertedSchedules, discount);
+          if (discount && paymentPlan?.plan_type === 'subscription' && insertedSchedules.length) enrollment.total_amount = insertedSchedules[0].amount;
           console.log(`[EnrollmentService] Auto-generated ${schedules.length} payment schedules for enrollment ${enrollment_id} starting ${startDate.toISOString().split('T')[0]}`);
         } else {
           // Another request created them a moment earlier (unique payment

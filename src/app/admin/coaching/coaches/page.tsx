@@ -46,7 +46,7 @@ export default function CoachesPage() {
 
   return (
     <AdminLayout>
-      <div className="max-w-6xl p-6 space-y-6" dir={direction}>
+      <div className="w-full p-6 space-y-6" dir={direction}>
         <CoachingTabs />
         <PageHeader
           title={t('admin.coaching.coaches.title', 'מטפלות ושעות')}
