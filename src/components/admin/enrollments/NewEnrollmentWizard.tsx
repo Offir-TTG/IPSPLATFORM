@@ -1,5 +1,6 @@
 'use client';
 
+import { invitationOff } from '@/lib/enroll/noEmail';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -25,6 +26,7 @@ type ProductOption = {
   currency?: string | null;
   payment_model?: string | null;
   payment_start_date?: string | null;
+  enrollment_invitation_template_key?: string | null;
   metadata?: Record<string, any> | null;
 };
 
@@ -156,7 +158,7 @@ export function NewEnrollmentWizard() {
     }
   };
   const priceText = (p: ProductOption) =>
-    p.payment_model === 'free' ? t('products.payment_model.free', 'Free') : money(p.price, p.currency);
+    p.payment_model === 'external' ? t('products.payment_model.external', 'Paid outside the portal') : p.payment_model === 'free' ? t('products.payment_model.free', 'Free') : money(p.price, p.currency);
   const longDate = (d: string) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString(rtl ? 'he-IL' : 'en-US', { day: 'numeric', month: 'long', year: 'numeric' }) : '—');
   const studentName = (s?: Student) => (s ? `${s.first_name ?? ''} ${s.last_name ?? ''}`.trim() || s.email : '');
 
@@ -173,6 +175,10 @@ export function NewEnrollmentWizard() {
   }, [products, productQuery, rtl]);
   const chosenStudent = students.find((s) => s.id === selectedUser);
   const chosenProduct = products.find((p) => p.id === selectedProduct);
+  // Paid outside the portal (e.g. Keap): nothing to pay or waive here.
+  const paidElsewhere = chosenProduct?.payment_model === 'external';
+  // The product sends no invitation email: the link is made, and copied from the enrollment.
+  const noInvitation = invitationOff(chosenProduct);
 
   /** What's missing on one step, with the reason by each field. */
   const check = (s: Step): Record<string, string> => {
@@ -191,7 +197,7 @@ export function NewEnrollmentWizard() {
       }
     }
     if (s === 'product' && !selectedProduct) e.product = t('admin.enrollments.create.selectProductError', 'Please select a product');
-    if (s === 'payment' && paymentStartDate && paymentStartDate < today())
+    if (s === 'payment' && !paidElsewhere && paymentStartDate && paymentStartDate < today())
       e.paymentStartDate = t('admin.enrollments.wizard.errStartPast', 'The payment start date can\'t be before today.');
     return e;
   };
@@ -237,9 +243,9 @@ export function NewEnrollmentWizard() {
         product_id: selectedProduct,
         status: 'draft', // Always starts as a draft; sending the link makes it pending.
         expires_at: expiryDate || null,
-        waive_payment: waivePayment,
+        waive_payment: paidElsewhere ? false : waivePayment,
         is_parent: isParent,
-        payment_start_date: paymentStartDate || null,
+        payment_start_date: paidElsewhere ? null : paymentStartDate || null,
       };
       if (createNewUser) {
         payload.create_new_user = true;
@@ -271,7 +277,10 @@ export function NewEnrollmentWizard() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ language: sendLanguage }),
         });
-        if (sent.ok) toast.success(t('admin.enrollments.sendLink.success', 'Enrollment link sent successfully'));
+        const sentBody = sent.ok ? await sent.json().catch(() => ({})) : null;
+        if (sent.ok && sentBody?.email_skipped)
+          toast.success(t('admin.enrollments.wizard.linkReady', 'The link is ready. Copy it from the enrollment and send it to the client.'));
+        else if (sent.ok) toast.success(t('admin.enrollments.sendLink.success', 'Enrollment link sent successfully'));
         else {
           const error = await sent.json().catch(() => ({}));
           toast.error(error.error || t('admin.enrollments.wizard.sendFailed', 'The enrollment was saved, but the link wasn\'t sent. You can send it from the enrollment.'));
@@ -533,12 +542,18 @@ export function NewEnrollmentWizard() {
         {step === 'payment' && (
           <>
             <StepTitle title={t('admin.enrollments.wizard.paymentTitle', 'Payment and access')} lead={t('admin.enrollments.wizard.paymentLead', 'The defaults come from the product. Change them only if needed.')} />
-            <ToggleRow
-              title={t('admin.enrollments.wizard.waive', 'Waive payment')}
-              text={t('admin.enrollments.create.waivePayment', 'Waive payment requirement (scholarship, staff, or free enrollment)')}
-              checked={waivePayment}
-              onChange={setWaivePayment}
-            />
+            {paidElsewhere ? (
+              <p className="mb-1 rounded-xl bg-muted/60 px-3 py-2.5 text-[13.5px] text-muted-foreground">
+                {t('admin.enrollments.wizard.paidElsewhere', 'This product is paid outside the portal (e.g. Keap). The client isn\'t asked to pay here, and no charges are set up.')}
+              </p>
+            ) : (
+              <ToggleRow
+                title={t('admin.enrollments.wizard.waive', 'Waive payment')}
+                text={t('admin.enrollments.create.waivePayment', 'Waive payment requirement (scholarship, staff, or free enrollment)')}
+                checked={waivePayment}
+                onChange={setWaivePayment}
+              />
+            )}
             <ToggleRow
               title={t('admin.enrollments.create.isParent', 'Parent Enrollment')}
               text={t(
@@ -549,6 +564,7 @@ export function NewEnrollmentWizard() {
               onChange={setIsParent}
             />
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              {!paidElsewhere && (
               <Field label={t('admin.enrollments.wizard.paymentStart', 'Payment start date')} error={errors.paymentStartDate}>
                 <input type="date" value={paymentStartDate} min={today()} onChange={(e) => setPaymentStartDate(e.target.value)} className={`${field} ${fieldBorder('paymentStartDate')}`} />
                 {!errors.paymentStartDate && (
@@ -559,6 +575,7 @@ export function NewEnrollmentWizard() {
                   </p>
                 )}
               </Field>
+              )}
               <Field label={t('admin.enrollments.wizard.expiry', 'Link valid until')}>
                 <input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className={`${field} border-border`} />
                 <p className="mt-1 text-[13px] text-muted-foreground">{t('admin.enrollments.wizard.expiryHint', 'A week from today by default. Leave empty for no expiry.')}</p>
@@ -591,7 +608,7 @@ export function NewEnrollmentWizard() {
                 {chosenProduct ? ` · ${priceText(chosenProduct)}` : ''}
               </SummaryLine>
               <SummaryLine label={t('admin.enrollments.wizard.stepPayment', 'Payment and access')} onChange={() => go('payment')} changeLabel={t('admin.enrollments.wizard.change', 'Change')}>
-                {waivePayment ? t('admin.enrollments.wizard.waived', 'Payment waived') : t('admin.enrollments.wizard.paymentFrom', 'Payments from {date}').replace('{date}', paymentStartDate ? longDate(paymentStartDate) : t('admin.enrollments.wizard.productDefault', 'the product\'s default'))}
+                {paidElsewhere ? t('products.payment_model.external', 'Paid outside the portal') : waivePayment ? t('admin.enrollments.wizard.waived', 'Payment waived') : t('admin.enrollments.wizard.paymentFrom', 'Payments from {date}').replace('{date}', paymentStartDate ? longDate(paymentStartDate) : t('admin.enrollments.wizard.productDefault', 'the product\'s default'))}
                 {' · '}
                 {t('admin.enrollments.create.isParent', 'Parent Enrollment')}: {isParent ? t('admin.coaching.common.yes', 'Yes') : t('admin.coaching.common.no', 'No')}
                 {' · '}
@@ -605,8 +622,12 @@ export function NewEnrollmentWizard() {
                 active={sendNow}
                 onClick={() => setSendNow(true)}
                 icon={<Mail className="h-4 w-4" aria-hidden />}
-                title={t('admin.enrollments.wizard.sendNow', 'Send the link now')}
-                text={t('admin.enrollments.wizard.sendNowText', 'By email, valid for 7 days. The enrollment becomes "waiting for the parent".')}
+                title={noInvitation ? t('admin.enrollments.wizard.makeLink', 'Make the link now') : t('admin.enrollments.wizard.sendNow', 'Send the link now')}
+                text={
+                  noInvitation
+                    ? t('admin.enrollments.wizard.makeLinkText', 'This product sends no invitation email. Copy the link from the enrollment and send it yourself. The enrollment becomes "waiting for the parent".')
+                    : t('admin.enrollments.wizard.sendNowText', 'By email, valid for 7 days. The enrollment becomes "waiting for the parent".')
+                }
               />
               <ChoiceCard
                 active={!sendNow}
@@ -615,7 +636,7 @@ export function NewEnrollmentWizard() {
                 text={t('admin.enrollments.wizard.saveDraftText', 'Send the link later, from the enrollment.')}
               />
             </div>
-            {sendNow && (
+            {sendNow && !noInvitation && (
               <label className="mt-3 flex max-w-xs flex-col gap-1 text-sm">
                 <span className="font-semibold">{t('admin.enrollments.sendLink.language', 'Email Language')}</span>
                 <select value={sendLanguage} onChange={(e) => setSendLanguage(e.target.value)} className={`${field} border-border`}>
@@ -656,7 +677,13 @@ export function NewEnrollmentWizard() {
         saving={saving}
         onSave={() => void submit()}
         cancelHref="/admin/enrollments"
-        saveLabel={sendNow ? t('admin.enrollments.wizard.createAndSend', 'Create and send') : t('admin.enrollments.wizard.createDraft', 'Save draft')}
+        saveLabel={
+          sendNow
+            ? noInvitation
+              ? t('admin.enrollments.wizard.create', 'Create')
+              : t('admin.enrollments.wizard.createAndSend', 'Create and send')
+            : t('admin.enrollments.wizard.createDraft', 'Save draft')
+        }
         text={{ ...saveBarText(t).bar, newItem: t('admin.enrollments.wizard.notSaved', 'New enrollment, not saved yet') }}
       />
     </div>

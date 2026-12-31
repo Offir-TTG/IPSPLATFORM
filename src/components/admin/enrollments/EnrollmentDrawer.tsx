@@ -59,6 +59,7 @@ export function EnrollmentDrawer({
   const [schedule, setSchedule] = useState<ScheduleItem[] | null>(null);
   const [allPayments, setAllPayments] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   // For a membership: the member's price and a scheduled change that will reach them.
   const [membership, setMembership] = useState<{
     amount: number;
@@ -132,6 +133,18 @@ export function EnrollmentDrawer({
       toast.success(t('admin.enrollments.idCopied', 'ID copied'));
     } catch {
       // Copying was refused; the ID is still shown.
+    }
+  };
+
+  const copyLink = async () => {
+    if (!e.enroll_link) return;
+    try {
+      await navigator.clipboard.writeText(e.enroll_link);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 1500);
+      toast.success(t('admin.enrollments.drawer.linkCopied', 'Link copied. Paste it in a WhatsApp or email to the client.'));
+    } catch {
+      // Copying was refused.
     }
   };
 
@@ -283,6 +296,14 @@ export function EnrollmentDrawer({
               })}
             </ul>
           )}
+          {e.payment_model === 'external' ? (
+            <div className="mt-4 rounded-xl border border-border bg-card px-3 py-2.5">
+              <div className="font-extrabold">{t('admin.enrollments.paymentPlan.external', 'Paid outside the portal')}</div>
+              <div className="text-[13px] text-muted-foreground">
+                {t('admin.enrollments.drawer.externalNote', 'Payments for this enrollment are handled outside the portal (e.g. Keap). Nothing is charged here.')}
+              </div>
+            </div>
+          ) : (
           <div className="mt-4 grid grid-cols-3 gap-2">
             <Stat
               label={t('admin.enrollments.drawer.paid', 'Paid')}
@@ -315,6 +336,7 @@ export function EnrollmentDrawer({
               small
             />
           </div>
+          )}
         </header>
 
         <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-6 py-5">
@@ -358,7 +380,8 @@ export function EnrollmentDrawer({
             </div>
           )}
 
-          {/* Payments */}
+          {/* Payments (not for products paid outside the portal: there's nothing to show) */}
+          {e.payment_model !== 'external' && (
           <Section
             title={t('admin.enrollments.drawer.payments', 'Payments')}
             aside={
@@ -454,6 +477,7 @@ export function EnrollmentDrawer({
               </ul>
             )}
           </Section>
+          )}
 
           {/* Details */}
           <Section title={t('admin.notifications.drawer.details', 'Details')}>
@@ -477,6 +501,16 @@ export function EnrollmentDrawer({
               </Row>
               {e.expires_at && <Row label={t('admin.enrollments.drawer.expires', 'Link valid until')}>{f.date(e.expires_at)}</Row>}
             </dl>
+            {e.enroll_link && (
+              <button
+                type="button"
+                onClick={copyLink}
+                className="mt-3 inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold text-primary hover:bg-muted"
+              >
+                {linkCopied ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />}
+                {t('admin.enrollments.drawer.copyLink', 'Copy the client\'s link')}
+              </button>
+            )}
           </Section>
         </div>
 

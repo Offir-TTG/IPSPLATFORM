@@ -1,4 +1,5 @@
 import 'server-only';
+import { confirmationOff } from '@/lib/enroll/noEmail';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { sendTemplateEmail } from '@/lib/email/emailService';
 import { loadSchool, viaLogin } from '@/lib/messaging/deliver';
@@ -21,7 +22,7 @@ export async function sendEnrollmentConfirmation(
   try {
     const { data: e } = await db
       .from('enrollments')
-      .select('id, tenant_id, user_id, total_amount, currency, payment_metadata, product:products!enrollments_product_id_fkey(title, type, enrollment_confirmation_template_key)')
+      .select('id, tenant_id, user_id, total_amount, currency, payment_metadata, product:products!enrollments_product_id_fkey(title, type, metadata, enrollment_confirmation_template_key)')
       .eq('id', input.enrollmentId)
       .maybeSingle();
     if (!e?.user_id) return { sent: false, reason: 'no client' };
@@ -29,6 +30,8 @@ export async function sendEnrollmentConfirmation(
     if (meta.confirmation_sent_at) return { sent: false, reason: 'already sent' };
 
     const product: any = Array.isArray(e.product) ? e.product[0] : e.product;
+    // The product is set to send no confirmation email.
+    if (confirmationOff(product)) return { sent: false, reason: 'product sends no confirmation' };
     const [{ data: client }, { data: tenant }] = await Promise.all([
       db.from('users').select('id, email, first_name, preferred_language').eq('id', e.user_id).maybeSingle(),
       db.from('tenants').select('name').eq('id', e.tenant_id).maybeSingle(),

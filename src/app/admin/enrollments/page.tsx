@@ -171,7 +171,12 @@ export default function EnrollmentsPage() {
         const error = await response.json();
         throw new Error(error.error || 'Failed to send link');
       }
-      toast.success(t('admin.enrollments.sendLink.success', 'Enrollment link sent successfully'));
+      const sent = await response.json().catch(() => ({}));
+      toast.success(
+        sent?.email_skipped
+          ? t('admin.enrollments.wizard.linkReady', 'The link is ready. Copy it from the enrollment and send it to the client.')
+          : t('admin.enrollments.sendLink.success', 'Enrollment link sent successfully'),
+      );
       setSendLinkFor(null);
       changed();
     } catch (error: any) {
@@ -557,7 +562,9 @@ export default function EnrollmentsPage() {
                   </span>
                 </ListCell>
                 <ListCell label={t('admin.enrollments.table.paid', 'Paid')}>
-                  {total > 0 ? (
+                  {e.payment_model === 'external' ? (
+                    <span className="text-muted-foreground">{t('admin.enrollments.table.paidElsewhere', 'Outside the portal')}</span>
+                  ) : total > 0 ? (
                     <span className="block w-full max-w-[11rem]">
                       <span className="flex items-baseline justify-between gap-2 text-[13.5px] font-semibold tabular-nums">
                         <span dir="ltr">

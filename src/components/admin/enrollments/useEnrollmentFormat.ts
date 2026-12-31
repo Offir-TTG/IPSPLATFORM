@@ -51,6 +51,7 @@ export function useEnrollmentFormat() {
       return `${t(`admin.enrollments.paymentPlan.interval.${interval}`, interval)} ${t('admin.enrollments.paymentPlan.subscriptionLabel', 'Subscription')}`;
     }
     if (key === 'admin.enrollments.paymentPlan.free') return t('admin.enrollments.paymentPlan.free', 'Free');
+    if (key === 'admin.enrollments.paymentPlan.external') return t('admin.enrollments.paymentPlan.external', 'Paid outside the portal');
     return t('admin.enrollments.paymentPlan.notAvailable', 'N/A');
   };
 

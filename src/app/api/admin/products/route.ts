@@ -168,7 +168,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Validate price based on payment model
-    if (body.payment_model !== 'free' && (!body.price || body.price <= 0)) {
+    if (body.payment_model !== 'free' && body.payment_model !== 'external' && (!body.price || body.price <= 0)) {
       return NextResponse.json(
         { success: false, error: 'price is required for paid products' },
         { status: 400 }
@@ -202,15 +202,15 @@ export async function POST(request: NextRequest) {
         access_description: body.access_description,
         crm_tag_slugs: Array.isArray(body.crm_tag_slugs) ? body.crm_tag_slugs : [],
         payment_model: body.payment_model,
-        price: body.payment_model === 'free' ? null : body.price,
+        price: body.payment_model === 'free' || body.payment_model === 'external' ? null : body.price,
         // Always the business currency (Organization settings).
         currency: await getBusinessCurrency(userData.tenant_id),
         payment_plan: body.payment_plan,
         payment_start_date: body.payment_start_date || null,
         default_payment_plan_id: body.default_payment_plan_id || null,
         alternative_payment_plan_ids: body.alternative_payment_plan_ids || [],
-        enrollment_invitation_template_key: body.enrollment_invitation_template_key,
-        enrollment_confirmation_template_key: body.enrollment_confirmation_template_key,
+        enrollment_invitation_template_key: body.enrollment_invitation_template_key === 'none' ? null : body.enrollment_invitation_template_key,
+        enrollment_confirmation_template_key: body.enrollment_confirmation_template_key === 'none' ? null : body.enrollment_confirmation_template_key,
         enrollment_reminder_template_key: body.enrollment_reminder_template_key,
         is_active: body.is_active ?? true,
         metadata: body.metadata,

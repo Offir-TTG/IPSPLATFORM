@@ -63,7 +63,9 @@ export async function GET(request: NextRequest) {
         )
       `)
       .eq('tenant_id', tenant.id)
-      .eq('is_active', true);
+      .eq('is_active', true)
+      // Paid outside the portal: clients are enrolled by the admin only.
+      .neq('payment_model', 'external');
 
     // Filter by type if specified
     if (type) {

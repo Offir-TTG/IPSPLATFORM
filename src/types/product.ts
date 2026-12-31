@@ -25,7 +25,8 @@ export type PaymentModel =
   | 'one_time'          // Single payment
   | 'deposit_then_plan' // Deposit + installments
   | 'subscription'      // Recurring subscription
-  | 'per_session';      // Pay as you go: card saved, each held session charged
+  | 'per_session'       // Pay as you go: card saved, each held session charged
+  | 'external';         // Paid outside the portal (e.g. Keap): no price, nothing collected here
 
 export type PaymentFrequency =
   | 'weekly'
@@ -110,7 +111,7 @@ export interface Product {
 
   // Payment configuration
   payment_model: PaymentModel;
-  price?: number;           // NULL if payment_model = 'free'
+  price?: number;           // NULL if payment_model = 'free' or 'external'
   currency?: string;        // e.g., 'USD', 'ILS', 'EUR'
   payment_plan: PaymentPlanConfig;
   payment_start_date?: string;  // Default start date for payment schedules (works for all payment models)

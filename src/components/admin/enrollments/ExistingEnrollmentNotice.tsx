@@ -54,7 +54,11 @@ export function ExistingEnrollmentNotice({
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || t('admin.enrollments.existing.sendFailed', "The link wasn't sent. Please try again."));
       setSent(true);
-      toast.success(t('admin.enrollments.sendLink.success', 'Enrollment link sent successfully'));
+      toast.success(
+        body?.email_skipped
+          ? t('admin.enrollments.wizard.linkReady', 'The link is ready. Copy it from the enrollment and send it to the client.')
+          : t('admin.enrollments.sendLink.success', 'Enrollment link sent successfully'),
+      );
     } catch (error: any) {
       toast.error(error.message);
     } finally {

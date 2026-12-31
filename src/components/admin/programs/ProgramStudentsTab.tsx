@@ -78,7 +78,8 @@ export async function enrollInProgram(program: Pick<Program, 'id' | 'name' | 'pr
     if (!createRes.ok) throw new Error(created.error || 'Failed to create product for program');
     product = created.success ? created.data : created;
   }
-  const free = product.payment_model === 'free' || Number(product.price ?? NaN) === 0;
+  // Nothing to pay here (free, or paid outside the portal e.g. Keap): the client is enrolled straight away.
+  const free = product.payment_model === 'free' || product.payment_model === 'external' || Number(product.price ?? NaN) === 0;
   const res = await fetch('/api/admin/enrollments', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

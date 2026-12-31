@@ -29,7 +29,8 @@ export async function GET(request: NextRequest) {
     .eq('tenant_id', tenant.id)
     .eq('is_active', true)
     .maybeSingle();
-  if (!product) return NextResponse.json({ error: 'Product not found or inactive' }, { status: 404 });
+  // Paid outside the portal: no public enrollment, the admin enrolls these clients.
+  if (!product || product.payment_model === 'external') return NextResponse.json({ error: 'Product not found or inactive' }, { status: 404 });
 
   const total = product.payment_model === 'free' ? 0 : Number(product.price) || 0;
   return NextResponse.json({

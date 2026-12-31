@@ -1,3 +1,5 @@
+import { productTypeName } from '@/lib/enroll/productTypeName';
+import { invitationOff } from '@/lib/enroll/noEmail';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { sendTemplateEmail } from '@/lib/email/emailService';
@@ -67,7 +69,9 @@ export async function POST(
           id,
           title,
           type,
-          enrollment_invitation_template_key
+          payment_model,
+          enrollment_invitation_template_key,
+          metadata
         )
       `)
       .eq('id', params.id)
@@ -126,7 +130,8 @@ export async function POST(
         token_expires_at: tokenExpiresAt.toISOString(),
         ...(keepSignature ? {} : { signature_status: null, docusign_envelope_id: null }),
         paid_amount: 0,
-        payment_status: 'pending',
+        // Paid outside the portal (e.g. Keap): nothing to collect, it stays paid.
+        payment_status: (Array.isArray(enrollment.product) ? enrollment.product[0] : enrollment.product)?.payment_model === 'external' ? 'paid' : 'pending',
         // Clear the previous attempt, but keep a new person's email and name:
         // they are the only record of who the enrollment is for.
         wizard_profile_data: enrollmentUser || !profile?.email
@@ -189,7 +194,8 @@ export async function POST(
       );
     }
 
-    try {
+    // A product set to send no invitation email: the new link is ready to copy, nothing is emailed.
+    if (!invitationOff(product)) try {
       await sendTemplateEmail({
         tenantId: enrollment.tenant_id,
         templateKey,
@@ -198,7 +204,7 @@ export async function POST(
         variables: {
           userName: recipient.firstName || recipient.email.split('@')[0],
           productName: product.title,
-          productType: product.type || 'course',
+          productType: productTypeName(product.type, recipient.language),
           organizationName: tenant?.name || 'IPS Platform',
           invitationUrl,
           totalAmount: enrollment.total_amount || 0,

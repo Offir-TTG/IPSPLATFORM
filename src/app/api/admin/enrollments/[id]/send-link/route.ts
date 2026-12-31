@@ -1,3 +1,5 @@
+import { productTypeName } from '@/lib/enroll/productTypeName';
+import { invitationOff } from '@/lib/enroll/noEmail';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { sendTemplateEmail } from '@/lib/email/emailService';
@@ -74,7 +76,8 @@ export async function POST(
           payment_model,
           payment_plan,
           alternative_payment_plan_ids,
-          enrollment_invitation_template_key
+          enrollment_invitation_template_key,
+          metadata
         ),
         payment_plan:payment_plans!enrollments_payment_plan_id_fkey (
           id,
@@ -123,7 +126,8 @@ export async function POST(
       // A signed contract is kept; nothing has been paid (checked above).
       ...(keepSignature ? {} : { signature_status: null, docusign_envelope_id: null }),
       paid_amount: 0,
-      payment_status: 'pending'
+      // Paid outside the portal (e.g. Keap): nothing to collect, it stays paid.
+      payment_status: productOf(enrollment)?.payment_model === 'external' ? 'paid' : 'pending'
     };
 
     // Reset wizard_profile_data to only email and name (clear any partial wizard progress)
@@ -227,6 +231,17 @@ export async function POST(
       }
     }
 
+    // The product is set to send no invitation email: the link is ready,
+    // and the admin copies it from the enrollment and sends it themselves.
+    if (invitationOff(product)) {
+      return NextResponse.json({
+        success: true,
+        email_skipped: true,
+        message: 'Enrollment link created; no email sent (the product sends no invitation)',
+        enrollment_url: enrollmentUrl
+      });
+    }
+
     // Send email using database template
     const emailResult = await sendTemplateEmail({
       tenantId: userData.tenant_id,
@@ -236,7 +251,7 @@ export async function POST(
       variables: {
         userName: userFirstName,
         productName: product.title,
-        productType: product.type || 'course',
+        productType: productTypeName(product.type, language),
         organizationName: tenant?.name || 'IPS Platform',
         enrollmentUrl,
         expiresIn,
@@ -268,4 +283,9 @@ export async function POST(
       { status: 500 }
     );
   }
+}
+
+/** The enrollment's product (a join can come back as one row or a list). */
+function productOf(enrollment: any): { payment_model?: string } | null {
+  return Array.isArray(enrollment?.product) ? enrollment.product[0] ?? null : enrollment?.product ?? null;
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { NO_EMAIL } from '@/lib/enroll/noEmail';
 import { useState, useEffect } from 'react';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -183,6 +184,11 @@ export function EmailTemplateSelector({
                   {t('products.email_templates.use_default', 'Use Default Template')}
                 </span>
               </SelectItem>
+              <SelectItem value={NO_EMAIL}>
+                <span suppressHydrationWarning>
+                  {t('products.email_templates.no_invitation', "Don't send an invitation email")}
+                </span>
+              </SelectItem>
               {templates.map((template) => (
                 <SelectItem key={template.template_key} value={template.template_key}>
                   <span>{getTemplateName(template)}</span>
@@ -191,7 +197,9 @@ export function EmailTemplateSelector({
             </SelectContent>
           </Select>
           <p className="text-xs text-muted-foreground" suppressHydrationWarning>
-            {t('products.email_templates.invitation_help', 'Template used when admin sends enrollment link to a user')}
+            {invitationTemplateKey === NO_EMAIL
+              ? t('products.email_templates.no_invitation_help', 'No email is sent. After creating an enrollment, copy the client\'s link from the enrollment and send it yourself (e.g. on WhatsApp).')
+              : t('products.email_templates.invitation_help', 'Template used when admin sends enrollment link to a user')}
           </p>
         </div>
 
@@ -208,6 +216,11 @@ export function EmailTemplateSelector({
               <SelectValue placeholder={t('products.email_templates.choose', 'Choose a template')} />
             </SelectTrigger>
             <SelectContent dir={direction} className={isRtl ? 'text-right' : 'text-left'}>
+              <SelectItem value={NO_EMAIL}>
+                <span suppressHydrationWarning>
+                  {t('products.email_templates.no_confirmation', "Don't send a confirmation email")}
+                </span>
+              </SelectItem>
               {templates.map((template) => (
                 <SelectItem key={template.template_key} value={template.template_key}>
                   <span>{getTemplateName(template)}</span>

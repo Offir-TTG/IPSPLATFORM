@@ -399,9 +399,9 @@ export default function ProductsPage() {
                 <ListCell label={t('admin.payments.products.productType', 'Product Type')}>{t(`products.type.${p.type}`, p.type)}</ListCell>
                 <ListCell label={t('admin.products.list.price', 'Price')}>
                   <span className="block font-semibold tabular-nums">
-                    {p.payment_model === 'free' ? t('products.payment_model.free', 'Free') : money(Number(p.price || 0), p.currency)}
+                    {p.payment_model === 'external' ? t('products.payment_model.external', 'Paid outside the portal') : p.payment_model === 'free' ? t('products.payment_model.free', 'Free') : money(Number(p.price || 0), p.currency)}
                   </span>
-                  {p.payment_model !== 'free' && (
+                  {p.payment_model !== 'free' && p.payment_model !== 'external' && (
                     <span className="block text-[13px] text-muted-foreground">
                       {plans.length > 0 ? plans.join(' · ') : t(`products.payment_model.${p.payment_model}`, p.payment_model)}
                     </span>

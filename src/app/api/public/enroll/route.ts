@@ -75,6 +75,10 @@ export async function POST(request: NextRequest) {
         { status: 404 }
       );
     }
+    // Paid outside the portal (e.g. Keap): no public enrollment, the admin enrolls these clients.
+    if (product.payment_model === 'external') {
+      return NextResponse.json({ error: 'Product not found or inactive' }, { status: 404 });
+    }
 
     // A visitor who isn't logged in: the enrollment is made only once they
     // gave their details (Continue on the wizard's details step), so opening

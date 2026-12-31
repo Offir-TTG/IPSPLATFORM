@@ -257,10 +257,12 @@ export async function sendTemplateEmail(
 
     // If not scheduled, send immediately
     if (!scheduledFor) {
+      // The framed email (header, footer), the same one kept in the queue and
+      // shown in the template preview. It used to send the bare template.
       const sendResult = await sendEmail({
         to,
         subject,
-        html,
+        html: finalHtml,
         text,
         cc,
         bcc,

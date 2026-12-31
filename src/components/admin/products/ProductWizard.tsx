@@ -23,6 +23,7 @@ import { SubscriptionPriceSection } from './SubscriptionPriceSection';
 import { CoachingServiceFields } from './CoachingServiceFields';
 import { ProductImageField } from './ProductImageField';
 import { TypePicture } from '@/components/admin/plans/TypePicture';
+import { emailsForForm, emailsForSave } from '@/lib/enroll/noEmail';
 import { PLAN_TONE } from '@/components/admin/plans/planFormat';
 import { EMPTY_FUTURE_PRICE, FuturePriceFields, checkFuturePrice, type FuturePriceDraft } from './FuturePriceFields';
 import {
@@ -57,13 +58,17 @@ const STEP_IDS = ['basic', 'details', 'content', 'pricing', 'emails', 'integrati
 type StepId = (typeof STEP_IDS)[number];
 
 /** The custom payment types, as cards: picture, name, one line on how it charges. */
-const CUSTOM_MODELS: { model: PaymentModel; picture: 'one_time' | 'deposit' | 'subscription' | 'per_session' | 'free'; name: [string, string]; text: [string, string] }[] = [
+const CUSTOM_MODELS: { model: PaymentModel; picture: 'one_time' | 'deposit' | 'subscription' | 'per_session' | 'free' | 'external'; name: [string, string]; text: [string, string] }[] = [
   { model: 'one_time', picture: 'one_time', name: ['products.pricing.one_time', 'One-time Payment'], text: ['products.pricing.cards.oneTimeText', 'The full price at enrollment.'] },
   { model: 'deposit_then_plan', picture: 'deposit', name: ['products.pricing.deposit_installments', 'Deposit + Installments'], text: ['products.pricing.cards.depositText', 'A deposit at enrollment, the rest in installments.'] },
   { model: 'subscription', picture: 'subscription', name: ['products.pricing.subscription', 'Subscription'], text: ['products.pricing.cards.subscriptionText', 'Charged again every period until cancelled.'] },
   { model: 'per_session', picture: 'per_session', name: ['admin.payments.plans.form.perSession', 'Pay per session'], text: ['admin.payments.plans.wizard.perSessionText', 'Nothing upfront: the card is saved, and each session is charged when it is held.'] },
   { model: 'free', picture: 'free', name: ['products.payment_model.free', 'Free'], text: ['products.pricing.cards.freeText', 'No payment.'] },
+  { model: 'external', picture: 'external', name: ['products.payment_model.external', 'Paid outside the portal'], text: ['products.pricing.cards.externalText', 'Payment is handled elsewhere (e.g. Keap). No price here, nothing is charged.'] },
 ];
+
+/** Free and "paid outside the portal" products have no price. */
+const hasNoPrice = (model: PaymentModel) => model === 'free' || model === 'external';
 
 /** Which step each check belongs to, so Save can open the step with the problem. */
 const ERROR_STEP: Record<string, StepId> = {
@@ -222,7 +227,7 @@ export function ProductWizard({ product, onSave, t }: {
       }
     } else if (activeTab === 'pricing') {
       // Pricing validation
-      if (currentFormData.payment_model !== 'free' && (!currentFormData.price || currentFormData.price <= 0)) {
+      if (!hasNoPrice(currentFormData.payment_model) && (!currentFormData.price || currentFormData.price <= 0)) {
         errors.price = t('products.validation.price_required', 'Price is required for paid products');
       }
 
@@ -317,6 +322,8 @@ export function ProductWizard({ product, onSave, t }: {
         is_active: product.is_active,
         metadata: product.metadata,
       };
+      // "Don't send" is kept in metadata; the email lists show it as a choice.
+      Object.assign(loaded, emailsForForm(loaded));
       setFormData(loaded);
       setInitialData(loaded);
 
@@ -444,7 +451,7 @@ export function ProductWizard({ product, onSave, t }: {
     }
 
     // Validation - Pricing
-    if (formData.payment_model !== 'free' && (!formData.price || formData.price <= 0)) {
+    if (!hasNoPrice(formData.payment_model) && (!formData.price || formData.price <= 0)) {
       errors.price = t('products.validation.price_required', 'Price is required for paid products');
     }
 
@@ -503,9 +510,10 @@ export function ProductWizard({ product, onSave, t }: {
       return;
     }
 
-    // Clean up data based on payment model
-    const cleanedData = { ...formData };
-    if (formData.payment_model === 'free') {
+    // Clean up data based on payment model. "Don't send" emails go to metadata
+    // (the template columns only take real templates).
+    const cleanedData = emailsForSave({ ...formData }) as ProductFormData;
+    if (hasNoPrice(formData.payment_model)) {
       cleanedData.price = undefined;
     }
     // With plan templates, the product must say how it is paid: the first
@@ -819,6 +827,14 @@ export function ProductWizard({ product, onSave, t }: {
         <TabsContent value="pricing" className="space-y-4 mt-4">
           {/* Price and Currency - Always at top */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {formData.payment_model === 'external' ? (
+              <div className="flex items-start gap-2 rounded-xl bg-muted/60 px-3 py-2.5 text-[13px] text-muted-foreground">
+                <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                <span suppressHydrationWarning>
+                  {t('products.pricing.externalNote', 'Paid outside the portal: no price is needed. Clients are enrolled from the admin only, and are never asked to pay here.')}
+                </span>
+              </div>
+            ) : (
             <div>
               <Label htmlFor="price" suppressHydrationWarning>{t('products.price', 'Price')} *</Label>
               <Input
@@ -854,6 +870,7 @@ export function ProductWizard({ product, onSave, t }: {
                 </p>
               )}
             </div>
+            )}
             <div>
               {/* Every price is in the business currency (Organization settings). */}
               <Label htmlFor="currency" suppressHydrationWarning>{t('products.currency', 'Currency')}</Label>
@@ -988,7 +1005,7 @@ export function ProductWizard({ product, onSave, t }: {
               )}
 
               {/* Payment Plan Configuration Component */}
-              {formData.payment_model !== 'free' && formData.payment_model !== 'one_time' && formData.payment_model !== 'per_session' && (
+              {!hasNoPrice(formData.payment_model) && formData.payment_model !== 'one_time' && formData.payment_model !== 'per_session' && (
                 <PaymentPlanConfigComponent
                   value={formData.payment_plan}
                   onChange={(config) => setFormData({ ...formData, payment_plan: config })}

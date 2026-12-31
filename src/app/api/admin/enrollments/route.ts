@@ -59,6 +59,8 @@ export async function GET(request: NextRequest) {
         expires_at,
         wizard_profile_data,
         invitation_sent_at,
+        enrollment_token,
+        token_expires_at,
         payment_metadata,
         signature_status,
         stripe_setup_intent_id,
@@ -172,6 +174,8 @@ export async function GET(request: NextRequest) {
           };
         } else if (model === 'free') {
           paymentPlanKey = 'admin.enrollments.paymentPlan.free';
+        } else if (model === 'external') {
+          paymentPlanKey = 'admin.enrollments.paymentPlan.external';
         }
       } else if (enrollment.product?.alternative_payment_plan_ids && enrollment.product.alternative_payment_plan_ids.length > 0) {
         // NEW SYSTEM: Product uses payment plan templates (no payment_model)
@@ -238,6 +242,12 @@ export async function GET(request: NextRequest) {
         created_at: enrollment.created_at || enrollment.enrolled_at,
         expires_at: enrollment.expires_at || null,
         invitation_sent_at: enrollment.invitation_sent_at || null,
+        // The client's link while it can still be used, so the admin can copy
+        // it and send it themselves (e.g. a product that sends no invitation email).
+        enroll_link:
+          enrollment.status === 'pending' && enrollment.enrollment_token && (!enrollment.token_expires_at || new Date(enrollment.token_expires_at) > new Date())
+            ? `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/enroll/${enrollment.enrollment_token}`
+            : null,
         wizard_steps: wizardSteps(enrollment),
         // The client cancelled it themselves in the portal ("Cancelled by client").
         cancelled_by_client: enrollment.status === 'cancelled' && !!enrollment.payment_metadata?.cancelled_by_client,
@@ -378,6 +388,10 @@ export async function POST(request: NextRequest) {
 
     if (waive_payment) {
       // Admin override: waive payment requirement (scholarship, staff, etc.)
+      totalAmount = 0;
+      paymentStatus = 'paid';
+    } else if (product.payment_model === 'external') {
+      // Paid outside the portal (e.g. Keap): nothing to collect here.
       totalAmount = 0;
       paymentStatus = 'paid';
     } else if (product.payment_model !== 'free') {

@@ -222,7 +222,7 @@ export function ProductDrawer({
               <div className="mt-4 grid grid-cols-3 gap-2">
                 <Stat
                   label={t('admin.products.list.price', 'Price')}
-                  value={p.payment_model === 'free' ? t('products.payment_model.free', 'Free') : money(Number(p.price || 0), p.currency)}
+                  value={p.payment_model === 'external' ? t('products.payment_model.external', 'Paid outside the portal') : p.payment_model === 'free' ? t('products.payment_model.free', 'Free') : money(Number(p.price || 0), p.currency)}
                 />
                 <Stat label={t('admin.payments.products.paymentModel', 'Payment Model')} value={howPaid} small />
                 <Stat
