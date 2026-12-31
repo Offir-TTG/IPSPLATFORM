@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { appliedEnrollmentTags } from '@/lib/payments/enrollmentTags';
+import { loadParticipation } from '@/lib/crm/participation';
 
 export const dynamic = 'force-dynamic';
 
@@ -243,6 +244,16 @@ export async function GET(request: NextRequest) {
   }
   totalPaid = Math.round(totalPaid * 100) / 100;
 
+  // The CRM contact's Enrollments card: progress, attendance, sessions,
+  // children. Best-effort; an empty answer leaves Payments untouched.
+  const { byEnrollment, children } = await loadParticipation(
+    supabase,
+    userIds,
+    purchases.map((p) => p.enrollment_id),
+    new Map(purchases.map((p) => [p.enrollment_id, p.service_type])),
+  );
+  const withParticipation = purchases.map((p) => ({ ...p, participation: byEnrollment.get(p.enrollment_id) ?? null }));
+
   return NextResponse.json({
     // "Customer" is reserved for paid commitment — at least one
     // payment hit the books, regardless of whether the plan is
@@ -253,7 +264,8 @@ export async function GET(request: NextRequest) {
     total_paid: totalPaid,
     currency,
     last_purchase_at: lastPurchaseAt,
-    purchases,
+    purchases: withParticipation,
+    children,
     customer_since: rows.map((r) => r.enrolled_at ?? r.created_at).filter(Boolean).sort()[0] ?? null,
     portal_url: users.length === 1 ? `${origin}/admin/users/${users[0].id}` : null,
     keap,
